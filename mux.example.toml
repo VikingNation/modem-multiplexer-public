@@ -1,0 +1,97 @@
+# modem-mux configuration for one station (one callsign, one VarAC). Copy to mux.toml and edit,
+# or let the setup wizard write mux.toml for you: start the mux with a file that doesn't exist
+# yet and it opens http://127.0.0.1:8088/wizard (docs/06-user-guide.md, section 3).
+#
+#   target\release\modem-mux.exe -c mux.toml
+#   target\release\modem-mux.exe -c mux.toml --check    # check it and show the port plan
+#
+# VarAC keeps its usual VARA settings (127.0.0.1:8300, KISS 8100) and talks to the mux.
+# Each modem moves to its own ports, set in the modem's own settings:
+#   VARA:    TCP Command Port / KISS Port (VARA.ini or Settings)
+#   Mercury: arq_tcp_base_port / broadcast_tcp_port (mercury.ini)
+#   Data2G:  command_port / kiss_port in its settings file, or --command-port / --kiss-port
+# The data port is always the command port + 1, on both sides.
+# Modems: VARA is on; Mercury and Data2G are here with enabled = false: set enabled = true for
+# the ones you have. With more than one, every modem listens for calls (Trimode) and calls,
+# CQs and broadcasts go out on tx_modem (or the one picked on the status page).
+# (For two stations on one PC, for bench testing, see mux.multi.toml.)
+
+[log]
+dir = "logs"          # traffic logs, one JSONL file per instance per run
+traffic = true
+level = "info"        # or "debug" to see every keepalive removed and BITRATE rewritten
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"   # status page: http://127.0.0.1:8088
+
+# Fix-ups, IDs as in docs/01-mercury-varac-fixups.md. These are the defaults.
+[fixups]
+strip_cmd_keepalive = true              # F1
+strip_data_keepalive = true             # F2
+strip_lone_keepalive_in_message = true  # F2
+keepalive_quiet_secs = 25.0             # F2 (Mercury sends its 0x00 after 30 s)
+hold_disconnect_secs = 120.0            # F3, 0 = off
+drop_idle_data = true                   # F4
+clean_tx_buffer = false                 # F4, untested on Mercury
+dedupe_disconnect = true                # F5
+disconnect_watchdog_secs = 150.0        # F5, 0 = off
+watchdog_send_abort = false             # F5, untested on Mercury
+abort_fallback_secs = 30.0              # F5: close locally if the modem rejects ABORT or no DISCONNECTED follows (VARA takes 13.6 s); 0 = off
+rewrite_bitrate = false                 # F7: Mercury's format is the VARA spec's; true = VARA 4.9 style
+bitrate_level_map = "mercury"           # F7: "mercury" (16/103/15/4/3) or "vara" (1..4)
+bitrate_dedupe = true                   # F7
+bitrate_hold_ms = 250                   # F7
+connect_timeout_secs = 0.0              # F8, 0 = off (Mercury's call_max_s = 300 applies)
+send_unencrypted_link = false           # F10
+modem_silence_warn_secs = 150.0         # F13: warn if Mercury is silent (IAMALIVE every 60 s); 0 = off
+# F14: listen mode Mercury is kept on while idle. KISS broadcasts go out (and are heard) at it.
+# 12 MFSK500 (slowest: ~26 s, 77 chars of VarAC text), 11 MFSK (1 kHz wide), 3 DATAC4 (33 chars),
+# 1 DATAC3 (Mercury's default, 321 bps). -1 = leave Mercury's mode alone.
+broadcast_mode = 12
+estimate_buffer = true                  # F16: VarAC sees BUFFER count down while Mercury sends
+answer_cleantxbuffer = true             # F12: reply CLEANTXBUFFER FAILED/BUFFEREMPTY when Mercury says WRONG
+reset_app_on_modem_close = true         # F15: reset VarAC's connection when the modem closes, so it reconnects
+listen_off_when_app_gone = true         # F18: send LISTEN OFF when VarAC disconnects, so Mercury stops answering calls
+abort_as_disconnect_secs = 15.0         # F19: on Data2G send VarAC's ABORT as DISCONNECT (its ABORT tells nobody); real ABORT after this; 0 = off
+dead_link_secs = 60.0                   # F20: on Data2G, nothing heard from the other station this long = dead link: DISCONNECT, then ABORT; 0 = off
+data2g_bitrate = true                   # F21: Data2G's MODE lines -> VARA-style BITRATE (n) r bps TX/RX
+version_to_app = "VERSION VARA HF v4.9.3"  # F22: what VarAC is told when Data2G or Mercury answers VERSION (VarAC reads only VARA's wording); "" = off
+data2g_snr = true                       # F23: Data2G's SNR (its REF lines, after HAND CANCEL) -> VARA-style SN lines for VarAC's reports
+
+[[station]]
+name = "N0CALL"             # your callsign: the label for the logs and status page
+listen_host = "127.0.0.1"
+listen_cmd_port = 8300      # VarAC: VARA command port (data 8301)
+listen_kiss_port = 8100     # VarAC: VARA KISS port
+tx_modem = "VARA"           # calls, CQs, beacons and broadcasts go out on this one
+relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the modems listen again
+
+  [[station.modem]]
+  name = "VARA"
+  type = "vara"             # vara, mercury, data2g, generic-vara, or auto (from its VERSION reply)
+  host = "127.0.0.1"
+  cmd_port = 18300          # VARA: TCP Command Port (data 18301)
+  kiss_port = 18100         # VARA: KISS Port
+  # program = 'C:\VARA\VARA.exe'
+  # start_with_mux = true   # the mux starts it unless its port already answers
+
+  [[station.modem]]
+  name = "Mercury"
+  type = "mercury"
+  enabled = false
+  cmd_port = 18400          # mercury.ini: arq_tcp_base_port (data 18401)
+  kiss_port = 18101         # mercury.ini: broadcast_tcp_port
+  # program = 'C:\Program Files\MercuryHF\mercury-ui.exe'
+
+  [[station.modem]]
+  name = "Data2G"
+  type = "data2g"
+  enabled = false
+  cmd_port = 18500
+  kiss_port = 18102
+  # Start it with Start-Data2G.bat, or let the mux start it (the sound devices are taken out of
+  # its settings file first: pick them in the Data2G window).
+  # program = 'C:\Program Files\Data2G\data2g-gui.exe'
+  # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --command-port 18500 --kiss-port 18102'
+  # start_with_mux = true

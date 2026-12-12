@@ -1,0 +1,66 @@
+# modem-mux Data2G BASELINE configuration (docs/02): every fix-up off, so the mux only records,
+# as mux.baseline.toml did for Mercury and VARA. One Data2G per station, nothing else.
+#
+#   target\release\modem-mux.exe -c mux.baseline-data2g.toml
+#
+# Data2G: N0CALL on 18500/18501/18102, N1CALL on 18600/18601/18103 (the --config files
+# data2g-N0CALL-modem-mux.conf and data2g-N1CALL-modem-mux.conf; Start-Data2G.bat starts them).
+# VarAC stays on 8300/8100 and 8400/8101. No program here: the mux starts and closes nothing.
+
+[log]
+dir = "logs/baseline"
+traffic = true
+level = "info"
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"
+
+[fixups]
+strip_cmd_keepalive = false
+strip_data_keepalive = false
+strip_lone_keepalive_in_message = false
+hold_disconnect_secs = 0.0
+drop_idle_data = false
+clean_tx_buffer = false
+dedupe_disconnect = false
+disconnect_watchdog_secs = 0.0
+watchdog_send_abort = false
+abort_fallback_secs = 0.0
+rewrite_bitrate = false
+bitrate_dedupe = false
+connect_timeout_secs = 0.0
+send_unencrypted_link = false
+modem_silence_warn_secs = 150.0   # warning only; sends nothing
+broadcast_mode = -1               # don't touch the modem's listen mode
+estimate_buffer = false
+answer_cleantxbuffer = false
+reset_app_on_modem_close = false  # close VarAC's connection the way the modem did
+listen_off_when_app_gone = false  # send the modem nothing of our own
+abort_as_disconnect_secs = 0.0
+dead_link_secs = 0.0
+data2g_bitrate = false
+version_to_app = ""
+data2g_snr = false
+
+[[station]]
+name = "N0CALL"
+listen_cmd_port = 8300
+listen_kiss_port = 8100
+
+  [[station.modem]]
+  name = "Data2G"
+  type = "data2g"
+  cmd_port = 18500
+  kiss_port = 18102
+
+[[station]]
+name = "N1CALL"
+listen_cmd_port = 8400
+listen_kiss_port = 8101
+
+  [[station.modem]]
+  name = "Data2G"
+  type = "data2g"
+  cmd_port = 18600
+  kiss_port = 18103

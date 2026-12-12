@@ -1,0 +1,123 @@
+MODEM MULTIPLEXER — DISCLAIMER AND TERMS OF USE
+
+Version v0.1.0  |  Effective Date: December 13, 2026
+
+By using the Modem Multiplexer ("the Software", also called modem-mux), you
+("the User") agree to the following terms in their entirety.  If you do not
+agree, you must not use the Software.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1.  NO WARRANTY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, OR NON-INFRINGEMENT.
+
+The Software is experimental and under active development.  It sits
+between VarAC and one or more modem programs and changes some of the
+traffic between them.  It may contain errors that delay, alter, duplicate
+or lose messages, files or connections, or that leave a modem listening,
+transmitting or connected when it should not be.  Do not rely on it as the
+only means of passing emergency or otherwise critical traffic.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+2.  LIMITATION OF LIABILITY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+In no event shall the authors, contributors, or affiliated organizations be
+liable for any direct, indirect, incidental, special, exemplary, or
+consequential damages (including but not limited to procurement of
+substitute goods or services, loss of use, data, or profits, lost or
+undelivered messages, damage to amateur radio equipment, antennas,
+transmission lines, supporting structures, or business interruption)
+however caused and on any theory of liability, whether in contract, strict
+liability, or tort (including negligence or otherwise) arising in any way
+out of the use of this Software.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+3.  LICENSING REQUIREMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Use of this Software to transmit is restricted to individuals who hold a
+valid and active amateur radio license issued by their country's recognized
+regulatory authority.  By operating this Software, you affirm that you are
+duly authorized to transmit and receive on amateur radio frequencies in
+accordance with the laws and regulations applicable to your license class
+and jurisdiction.  It is the sole responsibility of the User to ensure that
+all station operations conducted through this Software comply fully with
+the terms, conditions, and technical limitations of their amateur radio
+license.  The authors and contributors assume no liability for unauthorized
+or unlawful use.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+4.  STATION CONTROL AND OPERATING RESPONSIBILITY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The Software can cause your station to transmit: the modems behind it
+answer calls on their own and ask VarAC to key the radio.  The licensee and
+control operator remain responsible at all times for every transmission
+made by the station, including its frequency, bandwidth, content,
+identification, and the presence of a control operator where the rules
+require one.
+
+Experimental modems should be tested peer-to-peer with another operator, on
+authorized frequencies away from active Winlink gateways and the automatic
+control (ACDS) sub-bands of 47 CFR § 97.221(b) in the USA, as the Amateur
+Radio Safety Foundation, Inc. (ARSFI) asks.  See the About page of the
+Software for ARSFI's request in full.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+5.  THIRD-PARTY SOFTWARE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The Software works with programs it does not include and does not control,
+such as VarAC, VARA, Mercury and Data2G.  Those programs are licensed
+separately by their own authors, under their own terms, which the User must
+follow.  Their names are used only to describe what the Software works
+with.  The Software is not affiliated with, endorsed by, or supported by
+the authors of those programs; please do not ask them for help with
+problems caused by the Software.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+6.  DEVELOPMENT WITH AI ASSISTANCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The Software was developed with the help of artificial intelligence (AI)
+coding tools, under the direction of its author, who reviewed and tested
+the result on a two-station bench.  Like any software, and particularly
+software written this way, it may contain errors that review and testing
+did not find.  The terms of Sections 1 and 2 apply in full.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+7.  COMPLIANCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+You agree to use this Software in compliance with all applicable laws and
+regulations.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+8.  ACCEPTANCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Use of this Software constitutes acceptance of these terms.  If you do not
+agree to these terms, you must not use the Software.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+9.  CHANGES TO THESE TERMS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+These terms may be updated at any time at the sole discretion of the
+authors.  Continued use of the Software after an update constitutes
+acceptance of the revised terms.  The current version of these terms is
+always distributed with the Software.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Questions or concerns regarding these terms or the Modem Multiplexer should
+be directed to:
+
+  Jason Johnson (K3JSJ)
+  https://github.com/VikingNation/modem-multiplexer-public/issues
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration · Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
+  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
+  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
+  --accent: #2a62c4; --accent-bg: #e3ecfb;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+    --accent: #7aa5f0; --accent-bg: #1b2a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+  --accent: #7aa5f0; --accent-bg: #1b2a45;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
+  --accent: #ff5a4a; --accent-bg: #2a0606;
+}
+:root[data-theme="night"] button.primary, :root[data-theme="night"] .steps span.on { color: #140202; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header a { color: var(--accent); text-decoration: none; }
+header .meta { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
+.spacer { flex: 1; }
+/* Project information, below everything else. */
+.project {
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
+.banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-wrap; }
+.banner.ok { background: var(--ok-bg); color: var(--ok); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.info { background: var(--accent-bg); color: var(--accent); }
+/* `hidden` must win over the display set by a class (e.g. .toolbar's flex). */
+[hidden] { display: none !important; }
+.station { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 20px; }
+.station-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.station-head h2 { margin: 0; font-size: 16px; }
+.station.off > :not(.station-head) { opacity: .5; }
+.station.off { border-style: dashed; }
+.tag.off { background: var(--warn-bg); color: var(--warn); }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; }
+.toolbar .label { font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+.toolbar .calls { display: flex; gap: 6px; flex-wrap: wrap; }
+.toolbar .call { font-size: 12px; padding: 2px 8px; border-radius: 5px; background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+.toolbar .call.off { background: var(--surface-2); color: var(--text-3); text-decoration: line-through; }
+.toolbar select { width: auto; }
+.toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
+label.f.wide { grid-column: span 2; }
+label.c { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+input[type=text], input[type=number], select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); width: 100%; }
+input.mono { font-family: var(--mono); font-size: 12px; }
+input:invalid { border-color: var(--warn); }
+.hint { color: var(--text-3); font-size: 12px; margin: 8px 0 0; }
+.modems { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.modem { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); }
+.modem.off { opacity: .7; }
+.modem-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.modem-head b { font-size: 14px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent-bg); color: var(--accent); }
+.tag.new { background: var(--ok-bg); color: var(--ok); }
+.ver { font-size: 12px; color: var(--text-2); margin: -4px 0 10px; }
+.ver b { font-family: var(--mono); font-weight: 600; color: var(--text); }
+.ver .off { color: var(--text-3); }
+.checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
+.prog { display: flex; gap: 6px; }
+button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
+button.small { padding: 2px 8px; font-size: 12px; }
+.test { margin-top: 10px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; }
+.test.ok { background: var(--ok-bg); color: var(--ok); }
+.test.bad { background: var(--warn-bg); color: var(--warn); }
+.test.wait { color: var(--text-3); }
+details { margin-top: 10px; font-size: 12px; color: var(--text-2); }
+details table { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); }
+details td { padding: 1px 12px 1px 0; }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 24px; display: flex; gap: 10px; align-items: center; }
+footer .state { color: var(--text-3); font-size: 13px; }
+footer .state.dirty { color: var(--warn); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Configuration</h1>
+  <span class="meta" id="path"></span>
+  <span class="spacer"></span>
+  <a href="/wizard">Setup wizard</a>
+  <a href="/about">About</a>
+  <a href="/">← Status</a>
+</header>
+<main>
+  <div id="banner"></div>
+  <section class="station" id="dash" hidden>
+    <div class="station-head"><h2>Dashboard</h2></div>
+    <div class="grid">
+      <label class="f">Address<input type="text" id="dash-host" disabled></label>
+      <label class="f">Port<input type="number" id="dash-port" min="1" max="65535"></label>
+      <label class="f">&nbsp;<button id="dash-apply">Apply port</button></label>
+      <label class="f">Colour scheme<select id="theme">
+        <option value="system">System (follow Windows)</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="night" title="Dim red on black, keeps your night vision">Night (red)</option>
+      </select></label>
+    </div>
+    <p class="hint">Where the status page and this page are served. Apply port opens the new port, saves it in the file (with a backup), closes the old one and opens this page at the new address. VarAC and the modems aren't affected. The colour scheme is saved in the file as soon as you pick it and used on every page.</p>
+  </section>
+  <div class="toolbar" id="toolbar" hidden></div>
+  <div id="stations"></div>
+</main>
+<div class="bottom">
+<footer>
+  <button class="primary" id="save" disabled>Save</button>
+  <button id="reload">Discard changes</button>
+  <span class="state" id="state"></span>
+  <span class="spacer"></span>
+  <button class="danger" id="restart" title="Stop everything and start again from the saved configuration file. VarAC's links drop for a few seconds; the modem programs keep running.">Restart multiplexer</button>
+</footer>
+<div class="project" role="contentinfo" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TYPES = [["vara", "VARA"], ["mercury", "Mercury"], ["data2g", "Data2G"], ["generic-vara", "Other (VARA interface)"], ["auto", "Auto (from VERSION)"]];
+
+let stations = [];
+let running = new Map();  // "station/modem" -> { connected, version }, from the running mux
+let saved = "";          // JSON of the form as loaded or last saved
+const tests = new Map(); // "s/m" -> { cls, text }
+
+function banner(cls, text) {
+  $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : "";
+}
+
+async function load() {
+  banner("", "");
+  try {
+    const r = await fetch("/api/config", { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    $("path").textContent = j.path;
+    showDash(j);
+    if (!j.editable) {
+      banner("warn", "This configuration uses the old [[instance]] format, which this page can't edit. Change it to [[station]] with [[station.modem]] entries (see mux.multi.toml), or edit it by hand.");
+      stations = [];
+    } else {
+      stations = j.stations;
+    }
+    saved = JSON.stringify(stations);
+    tests.clear();
+    render();
+  } catch (e) {
+    banner("warn", `Could not read the configuration: ${e.message}`);
+  }
+}
+
+function dirty() { return JSON.stringify(stations) !== saved; }
+
+function updateFooter() {
+  const d = dirty();
+  $("save").disabled = !d;
+  $("state").textContent = d ? "Unsaved changes" : (stations.length ? "No changes" : "");
+  $("state").className = "state" + (d ? " dirty" : "");
+}
+
+function num(v) { return v === "" || v == null ? null : Number(v); }
+
+function field(label, key, val, opts = {}) {
+  const type = opts.type || "text";
+  const attrs = [
+    `data-k="${key}"`,
+    opts.min != null ? `min="${opts.min}"` : "",
+    opts.max != null ? `max="${opts.max}"` : "",
+    opts.step ? `step="${opts.step}"` : "",
+    opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : "",
+    opts.required ? "required" : "",
+  ].join(" ");
+  return `<label class="f${opts.wide ? " wide" : ""}">${esc(label)}<input type="${type}" class="${opts.mono ? "mono" : ""}" ${attrs} value="${esc(val ?? "")}"></label>`;
+}
+
+// Callsigns (stations): add, delete, and which are enabled.
+let delArmed = null; // the station index armed for deletion, until it times out
+function renderToolbar() {
+  const tb = $("toolbar");
+  tb.hidden = !stations.length;
+  if (!stations.length) return;
+  const sel = $("del-pick")?.value;
+  const opts = stations.map((s, i) => `<option value="${i}"${String(i) === sel ? " selected" : ""}>${esc(s.name || "(no name)")}</option>`).join("");
+  const armed = delArmed != null && stations[delArmed];
+  tb.innerHTML = `<span class="label">Callsigns</span>
+    <span class="calls">${stations.map((s) => `<span class="call${s.enabled ? "" : " off"}" title="${s.enabled ? "Enabled" : "Disabled: kept in the file, not run"}">${esc(s.name || "(no name)")}</span>`).join("")}</span>
+    <span class="spacer"></span>
+    <button data-act="add-station">+ Add callsign</button>
+    <span class="sep"></span>
+    <select id="del-pick" aria-label="Callsign to delete">${opts}</select>
+    <button class="danger" data-act="del-station" ${stations.length === 1 ? 'disabled title="Keep at least one callsign"' : ""}>${armed ? `Click again to delete ${esc(stations[delArmed].name)}` : "Delete callsign"}</button>`;
+}
+
+// A new callsign: ports after the highest ones in use, one VARA modem.
+function newStation() {
+  const names = new Set(stations.map((s) => (s.name || "").toUpperCase()));
+  let n = 0; while (names.has(`N${n}CALL`)) n++;
+  const max = (xs, dflt) => { const v = xs.filter((x) => x != null).map(Number); return v.length ? Math.max(...v) : dflt; };
+  const modems = stations.flatMap((s) => s.modems);
+  const hasKiss = stations.some((s) => s.listen_kiss_port != null);
+  const modemTop = max(modems.flatMap((m) => [m.cmd_port, m.data_port ?? (m.cmd_port ? Number(m.cmd_port) + 1 : null)]), 18199);
+  return {
+    orig_name: null, name: `N${n}CALL`, enabled: true,
+    listen_cmd_port: max(stations.map((s) => s.listen_cmd_port), 8200) + 100,
+    listen_kiss_port: hasKiss ? max(stations.map((s) => s.listen_kiss_port), 8099) + 1 : null,
+    tx_modem: null, relisten_guard_secs: null,
+    modems: [{ orig_name: null, name: "VARA", type: "vara", enabled: true, listen: true, host: "127.0.0.1",
+      cmd_port: Math.ceil((modemTop + 1) / 100) * 100, data_port: null,
+      kiss_port: modems.some((m) => m.kiss_port != null) ? max(modems.map((m) => m.kiss_port), 18099) + 1 : null,
+      program: null, args: "", start_with_mux: false }],
+  };
+}
+
+function render() {
+  renderToolbar();
+  const enabledCount = stations.filter((s) => s.enabled).length;
+  $("stations").innerHTML = stations.map((st, si) => {
+    const enabled = st.modems.filter((m) => m.enabled);
+    const txOpts = [`<option value="">First enabled modem${enabled[0] ? ` (${esc(enabled[0].name)})` : ""}</option>`]
+      .concat(enabled.map((m) => `<option value="${esc(m.name)}"${m.name === st.tx_modem ? " selected" : ""}>${esc(m.name)}</option>`));
+    if (st.tx_modem && !enabled.some((m) => m.name === st.tx_modem)) {
+      txOpts.push(`<option value="${esc(st.tx_modem)}" selected>${esc(st.tx_modem)} (not an enabled modem)</option>`);
+    }
+    const lastOn = st.enabled && enabledCount === 1;
+    return `<section class="station${st.enabled ? "" : " off"}" data-s="${si}">
+      <div class="station-head">
+        <h2>${esc(st.name || "(no name)")}</h2>
+        ${st.orig_name == null ? `<span class="tag new">new</span>` : st.orig_name !== st.name ? `<span class="tag">was ${esc(st.orig_name)}</span>` : ""}
+        ${st.enabled ? "" : `<span class="tag off">disabled: kept in the file, not run</span>`}
+        <span class="spacer"></span>
+        <button data-act="toggle-station" ${lastOn ? 'disabled title="Keep at least one callsign enabled"' : ""}>${st.enabled ? "Disable" : "Enable"}</button>
+      </div>
+      <div class="grid">
+        ${field("Station name", "name", st.name, { required: true })}
+        ${field(`VarAC command port (data ${st.listen_cmd_port ? st.listen_cmd_port + 1 : "+1"})`, "listen_cmd_port", st.listen_cmd_port, { type: "number", min: 1, max: 65534, required: true })}
+        ${field("VarAC KISS port", "listen_kiss_port", st.listen_kiss_port, { type: "number", min: 1, max: 65535, placeholder: "none" })}
+        <label class="f">TX modem at start-up<select data-k="tx_modem">${txOpts.join("")}</select></label>
+        ${field("Relisten guard (s)", "relisten_guard_secs", st.relisten_guard_secs, { type: "number", min: 0, step: 0.5, placeholder: "3" })}
+      </div>
+      <p class="hint">VarAC connects to the VarAC ports (set them in VarAC as VARA's ports). The TX modem picked on the status page is remembered and wins over the one here.</p>
+      <div class="modems">${st.modems.map((m, mi) => modemCard(st, si, m, mi)).join("")}</div>
+      <p><button data-act="add">+ Add modem</button></p>
+    </section>`;
+  }).join("");
+  updateFooter();
+}
+
+function modemCard(st, si, m, mi) {
+  const last = st.modems.length - 1;
+  const t = tests.get(`${si}/${mi}`);
+  const typeOpts = TYPES.map(([v, l]) => `<option value="${v}"${m.type === v ? " selected" : ""}>${l}</option>`).join("");
+  const fx = m.fixups && m.type === "mercury"
+    ? `<details><summary>Mercury fix-ups (${m.own_fixups ? "this modem's own table" : "from the station or [fixups]"}; edit in the file)</summary><table>${
+        Object.entries(m.fixups).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table></details>`
+    : "";
+  return `<div class="modem${m.enabled ? "" : " off"}" data-m="${mi}">
+    <div class="modem-head">
+      <b>${esc(m.name || "(no name)")}</b>
+      ${m.orig_name == null ? `<span class="tag new">new</span>` : m.orig_name !== m.name ? `<span class="tag">was ${esc(m.orig_name)}</span>` : ""}
+      ${st.tx_modem === m.name || (!st.tx_modem && st.modems.find((x) => x.enabled) === m) ? `<span class="tag">TX at start-up</span>` : ""}
+      <span class="spacer"></span>
+      <button class="small" data-act="up" ${mi === 0 ? "disabled" : ""} title="Move up">↑</button>
+      <button class="small" data-act="down" ${mi === last ? "disabled" : ""} title="Move down">↓</button>
+      <button class="small danger" data-act="remove" ${st.modems.length === 1 ? "disabled" : ""}>Remove</button>
+    </div>
+    <div class="ver" data-ver="${esc(verKey(st, m))}">${verHtml(verKey(st, m))}</div>
+    <div class="grid">
+      ${field("Name", "name", m.name, { required: true })}
+      <label class="f">Type<select data-k="type">${typeOpts}</select></label>
+      ${field("Host", "host", m.host, { required: true })}
+      ${field(`Command port`, "cmd_port", m.cmd_port, { type: "number", min: 1, max: 65534, required: true })}
+      ${field("Data port", "data_port", m.data_port, { type: "number", min: 1, max: 65535, placeholder: m.cmd_port ? `${Number(m.cmd_port) + 1} (command + 1)` : "command + 1" })}
+      ${field("KISS port", "kiss_port", m.kiss_port, { type: "number", min: 1, max: 65535, placeholder: "none" })}
+      <label class="f wide">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(m.program ?? "")}" placeholder="C:\\VARA\\VARA.exe"><button data-act="browse">Browse…</button></span></label>
+      ${field("Arguments", "args", m.args, { mono: true, wide: true })}
+    </div>
+    <div class="checks">
+      <label class="c"><input type="checkbox" data-k="enabled" ${m.enabled ? "checked" : ""}> Enabled</label>
+      <label class="c"><input type="checkbox" data-k="listen" ${m.listen ? "checked" : ""}> Listen for calls</label>
+      <label class="c" title="At mux start-up, start this program unless its command port already answers. It isn't restarted if it exits; the status page has a Start button."><input type="checkbox" data-k="start_with_mux" ${m.start_with_mux ? "checked" : ""}> Start with the mux</label>
+      <span class="spacer"></span>
+      <button data-act="test">Test connection</button>
+    </div>
+    ${t ? `<div class="test ${t.cls}">${esc(t.text)}</div>` : ""}
+    ${fx}
+  </div>`;
+}
+
+// Dashboard: the status page's port ([web] listen).
+let dashListen = "";
+function showDash(j) {
+  $("dash").hidden = !j.web_enabled;
+  dashListen = j.web_listen || "";
+  const i = dashListen.lastIndexOf(":");
+  $("dash-host").value = dashListen.slice(0, i);
+  $("dash-port").value = dashListen.slice(i + 1);
+  $("theme").value = j.web_theme || "system";
+}
+// Colour scheme: shown at once, saved in [web] theme.
+$("theme").addEventListener("change", async (e) => {
+  const sel = e.target, theme = sel.value, was = document.documentElement.dataset.theme || "system";
+  document.documentElement.dataset.theme = theme;
+  sel.disabled = true;
+  try {
+    const j = await post("/api/config/theme", { theme });
+    banner("ok", `Colour scheme saved: ${sel.options[sel.selectedIndex].text}${j.backup ? ` (old file kept as ${j.backup})` : ""}.`);
+  } catch (err) {
+    document.documentElement.dataset.theme = was; sel.value = was;
+    banner("warn", `Colour scheme not saved: ${err.message}`);
+  } finally { sel.disabled = false; }
+});
+async function applyPort() {
+  const port = Number($("dash-port").value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { banner("warn", "Pick a port from 1 to 65535."); return; }
+  if (String(port) === location.port) { banner("info", `The dashboard is already on port ${port}.`); return; }
+  if (dirty()) { banner("warn", "Save or discard your other changes first: this page reopens at the new port."); return; }
+  const b = $("dash-apply");
+  b.disabled = true; b.textContent = "Moving…";
+  try {
+    const j = await post("/api/config/web", { port });
+    if (!j.changed) { banner("info", `The dashboard is already on port ${port}.`); return; }
+    const url = `${location.protocol}//${location.hostname}:${port}/config`;
+    banner("info", `Dashboard moved to port ${port}${j.backup ? ` (old file kept as ${j.backup})` : ""}. Opening ${url} …`);
+    const t0 = Date.now();
+    while (Date.now() - t0 < 10000) {
+      try { await fetch(url, { mode: "no-cors", cache: "no-store" }); leaving = true; location.href = url; return; }
+      catch { await sleep(300); }               // not answering yet
+    }
+    banner("warn", `The dashboard was moved but ${url} doesn't answer. Check the mux's console window.`);
+  } catch (err) {
+    banner("warn", `Port not changed: ${err.message}`);
+  } finally {
+    b.disabled = false; b.textContent = "Apply port";
+  }
+}
+$("dash-apply").addEventListener("click", applyPort);
+$("dash-port").addEventListener("keydown", (e) => { if (e.key === "Enter") applyPort(); });
+
+// The modem's version, as the running mux got it with VERSION when it connected (for
+// information; the names are those of the running configuration).
+function verKey(st, m) { return st.orig_name != null && m.orig_name != null ? `${st.orig_name}/${m.orig_name}` : ""; }
+function verHtml(key) {
+  const r = key && running.get(key);
+  if (!key) return `Version: <span class="off">new: known after saving and restarting</span>`;
+  if (!r) return `Version: <span class="off">not running in the mux (restart to use it)</span>`;
+  const stale = r.connected ? "" : ` <span class="off">(last seen; not connected now)</span>`;
+  // Mercury always reports "VARA version 4.9.0 registered": its real version comes from mercury.exe -V.
+  if (r.type === "Mercury" && r.file) {
+    return `Version: <b>${esc(r.file)}</b>${r.version ? ` <span class="off">· reports: ${esc(r.version)}</span>${stale}` : ""}`;
+  }
+  const file = r.file ? ` <span class="off">· program: ${esc(r.file)}</span>` : "";
+  if (r.version) return `Version: <b>${esc(r.version.replace(/^VERSION\s+/i, ""))}</b>${stale}${file}`;
+  return `Version: <span class="off">${r.connected ? "asked, no answer yet" : "not connected"}</span>${file}`;
+}
+async function refreshVersions() {
+  try {
+    const s = await (await fetch("/api/status", { cache: "no-store" })).json();
+    $("build").innerHTML = buildHtml(s);
+    const files = new Map((s.programs || []).map((p) => [`${p.station}/${p.modem}`, p.file_version]));
+    running = new Map(s.instances.flatMap((i) => i.modems.map((m) => {
+      const k = `${i.name}/${m.name}`;
+      return [k, { connected: m.connected, version: m.version, type: m.modem_type, file: files.get(k) || null }];
+    })));
+  } catch { return; }
+  // Only the version lines change: the form being edited is left alone.
+  for (const el of document.querySelectorAll("[data-ver]")) el.innerHTML = verHtml(el.dataset.ver);
+}
+
+// The build: version and the git commit it was made from (linked on GitHub when it is a
+// commit there, i.e. not "unknown" or with "+changes").
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+function locate(el) {
+  const s = el.closest("[data-s]"), m = el.closest("[data-m]");
+  return { si: s ? Number(s.dataset.s) : -1, mi: m ? Number(m.dataset.m) : -1 };
+}
+
+const NUMS = new Set(["listen_cmd_port", "listen_kiss_port", "relisten_guard_secs", "cmd_port", "data_port", "kiss_port"]);
+const OPTIONAL = new Set(["tx_modem", "program"]);
+
+function onInput(e) {
+  const el = e.target, k = el.dataset.k;
+  if (!k) return;
+  const { si, mi } = locate(el);
+  const obj = mi >= 0 ? stations[si].modems[mi] : stations[si];
+  let v = el.type === "checkbox" ? el.checked : NUMS.has(k) ? num(el.value) : el.value;
+  if (OPTIONAL.has(k) && v === "") v = null;
+  // Renaming the TX modem renames the station's choice with it.
+  if (mi >= 0 && k === "name" && stations[si].tx_modem === obj.name) stations[si].tx_modem = v;
+  obj[k] = v;
+  // Selects and check boxes change the layout; text fields re-render later (re-rendering on
+  // their change event would eat a click on a button next to them).
+  if (e.type === "change" && (el.tagName === "SELECT" || el.type === "checkbox")) render(); else updateFooter();
+}
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "X-Mux": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
+async function onClick(e) {
+  const b = e.target.closest("button[data-act]");
+  if (!b || b.disabled) return;
+  const { si, mi } = locate(b);
+  const st = stations[si], list = st?.modems;
+  switch (b.dataset.act) {
+    case "add-station": {
+      stations.push(newStation());
+      tests.clear(); render();
+      document.querySelector(`[data-s="${stations.length - 1}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    case "del-station": {
+      const i = Number($("del-pick").value);
+      if (delArmed !== i) {                       // two-step confirm, no browser dialog
+        delArmed = i; renderToolbar();
+        setTimeout(() => { if (delArmed === i) { delArmed = null; renderToolbar(); } }, 4000);
+        return;
+      }
+      delArmed = null;
+      stations.splice(i, 1);
+      tests.clear(); render(); return;
+    }
+    case "toggle-station": st.enabled = !st.enabled; render(); return;
+    case "add": {
+      const used = new Set(list.map((m) => m.name.toLowerCase()));
+      let n = 1; while (used.has(`modem ${n}`)) n++;
+      list.push({ orig_name: null, name: `Modem ${n}`, type: "vara", enabled: true, listen: true, host: "127.0.0.1",
+        cmd_port: null, data_port: null, kiss_port: null, program: null, args: "", start_with_mux: false });
+      tests.clear(); render(); return;
+    }
+    case "up": [list[mi - 1], list[mi]] = [list[mi], list[mi - 1]]; tests.clear(); render(); return;
+    case "down": [list[mi + 1], list[mi]] = [list[mi], list[mi + 1]]; tests.clear(); render(); return;
+    case "remove":
+      if (st.tx_modem === list[mi].name) st.tx_modem = null;
+      list.splice(mi, 1); tests.clear(); render(); return;
+    case "browse": {
+      b.disabled = true; b.textContent = "Choose in the window…";
+      try {
+        const j = await post("/api/config/browse", { start: list[mi].program || null });
+        if (j.path) list[mi].program = j.path;
+      } catch (err) { banner("warn", `Browse: ${err.message}`); }
+      render(); return;
+    }
+    case "test": {
+      const m = list[mi];
+      const key = `${si}/${mi}`;
+      if (!m.cmd_port) { tests.set(key, { cls: "bad", text: "Set the command port first." }); render(); return; }
+      tests.set(key, { cls: "wait", text: "Testing…" }); render();
+      try {
+        const j = await post("/api/config/test", { host: m.host, cmd_port: m.cmd_port, data_port: m.data_port, kiss_port: m.kiss_port });
+        const lines = [...j.ports];
+        if (j.reply?.length) lines.push(`VERSION → ${j.reply.join(" | ")}`);
+        if (j.note) lines.push(j.note);
+        tests.set(key, { cls: j.ok ? "ok" : "bad", text: lines.join("\n") });
+      } catch (err) { tests.set(key, { cls: "bad", text: err.message }); }
+      render(); return;
+    }
+  }
+}
+
+async function save() {
+  $("save").disabled = true;
+  try {
+    const j = await post("/api/config", stations);
+    if (j.changed) {
+      banner("ok", `Saved. The old file is kept as ${j.backup}.\nClick Restart multiplexer to use the new settings.`);
+    } else {
+      banner("info", "Nothing to save: the file already has these settings.");
+    }
+    await load().then(() => { if (j.changed) banner("ok", `Saved. The old file is kept as ${j.backup}.\nClick Restart multiplexer to use the new settings.`); });
+  } catch (err) {
+    banner("warn", `Not saved: ${err.message}`);
+    updateFooter();
+  }
+}
+
+$("stations").addEventListener("input", onInput);
+$("stations").addEventListener("change", onInput);
+$("stations").addEventListener("click", onClick);
+$("toolbar").addEventListener("click", onClick);
+$("toolbar").addEventListener("change", (e) => { if (e.target.id === "del-pick") { delArmed = null; renderToolbar(); } });
+$("save").addEventListener("click", save);
+$("reload").addEventListener("click", () => { if (!dirty() || confirmDiscard()) load(); });
+function confirmDiscard() { return $("reload").dataset.armed === "1" ? true : ($("reload").dataset.armed = "1", $("reload").textContent = "Click again to discard", setTimeout(() => { $("reload").dataset.armed = ""; $("reload").textContent = "Discard changes"; }, 3000), false); }
+let leaving = false; // the page reloads itself after a restart the user confirmed
+window.addEventListener("beforeunload", (e) => { if (dirty() && !leaving) { e.preventDefault(); e.returnValue = ""; } });
+
+// Restart the mux from the saved file, wait until it is back, then reload this page.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function resetRestart() { const b = $("restart"); b.dataset.armed = ""; b.disabled = false; b.textContent = "Restart multiplexer"; }
+function sameServer(listen) {
+  const i = listen.lastIndexOf(":");
+  const host = listen.slice(0, i).replace(/^\[|\]$/g, ""), port = listen.slice(i + 1);
+  const anyLocal = ["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"].includes(host);
+  return port === location.port && (anyLocal || host === location.hostname);
+}
+async function restartMux() {
+  const b = $("restart");
+  if (b.dataset.armed !== "1") {                 // two-step confirm, no browser dialog
+    b.dataset.armed = "1";
+    b.textContent = dirty() ? "Unsaved changes will be lost: click again to restart" : "Click again to restart";
+    setTimeout(() => { if (b.dataset.armed === "1" && !b.disabled) resetRestart(); }, 4000);
+    return;
+  }
+  b.disabled = true; b.textContent = "Restarting…";
+  let before = null;
+  try { before = (await (await fetch("/api/status", { cache: "no-store" })).json()).started; } catch {}
+  let j;
+  try { j = await post("/api/restart", {}); }
+  catch (err) { banner("warn", err.message); resetRestart(); return; }
+  if (!j.web_enabled) { banner("info", "Restarting. The new configuration turns the status page off, so this page won't come back."); return; }
+  if (!sameServer(j.web)) { banner("info", `Restarting. The status page moves to http://${j.web}/ (this page won't come back here).`); return; }
+  banner("info", "Restarting the multiplexer… this page reloads when it is back.");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    await sleep(700);
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (r.ok && (await r.json()).started !== before) { leaving = true; location.reload(); return; }
+    } catch {}                                     // down while it restarts
+  }
+  banner("warn", "The multiplexer hasn't come back after 30 s. Check its console window for an error (a port in use, for example).");
+  resetRestart();
+}
+$("restart").addEventListener("click", restartMux);
+load();
+refreshVersions();
+setInterval(refreshVersions, 3000);
+// The bottom bar is fixed in view: keep room for it at the end of the page, whatever its
+// height (it wraps on narrow windows).
+(() => {
+  const bar = document.querySelector(".bottom");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

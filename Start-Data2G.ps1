@@ -1,0 +1,228 @@
+<#
+.SYNOPSIS
+    Starts Data2G for each callsign in a mux configuration, with that callsign's own settings
+    file and ports, as the mux does with start_with_mux = true.
+
+.DESCRIPTION
+    Reads the Data2G modems ([[station.modem]] with type = "data2g") from the mux configuration
+    file and, for each one:
+
+      1. Skips it if something already answers on its command port, or a Data2G is already
+         running with its settings file.
+      2. Takes input_device and output_device out of its settings file (unless -KeepAudio):
+         Data2G hangs if a saved sound device misbehaves, so it starts with none and you pick
+         them in its window. The mux does the same before it starts Data2G.
+      3. Starts it with the program and arguments from the configuration: the wizard writes
+         --config "<data2g-CALL-modem-mux.conf>" --command-port N --kiss-port N. A modem with
+         no arguments gets them made up the same way (settings file beside Data2G's
+         data2g.conf: next to the program if one is there, else %LOCALAPPDATA%\Data2G).
+
+    Before starting anything it checks the Windows Audio service and, if it is stopped, starts
+    it (one UAC prompt): a Data2G started without the sound system hangs (Not Responding, no
+    window, no answer on its ports) and has to be ended and started again.
+
+.PARAMETER Config
+    The mux configuration file. Without it, the script asks (Enter: mux.toml), listing the
+    configurations in this script's folder that have a Data2G. A relative name is taken from
+    this script's folder.
+
+.PARAMETER Station
+    Only these callsigns (the [[station]] names). Default: every station with a Data2G.
+
+.PARAMETER KeepAudio
+    Leave the sound device lines in the settings files.
+
+.PARAMETER DelaySeconds
+    Pause between starting two Data2Gs. Default 3.
+
+.EXAMPLE
+    .\Start-Data2G.ps1                                # asks for the configuration file
+    .\Start-Data2G.ps1 -Config mux.multi.toml         # every station's Data2G
+    .\Start-Data2G.ps1 -Config mux.multi.toml -Station N1CALL
+    .\Start-Data2G.ps1 -Config mux.multi.toml -WhatIf # show what would happen
+#>
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [string] $Config,
+    [string[]] $Station,
+    [switch] $KeepAudio,
+    [int] $DelaySeconds = 3
+)
+
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+
+# --- A small reader for the parts of the mux configuration needed here. ---
+
+# A TOML value: 'literal', "basic" (\\ and \" unescaped), a number or true/false; a comment
+# after it is dropped.
+function ConvertFrom-TomlValue([string] $v) {
+    $v = $v.Trim()
+    if ($v -match "^'([^']*)'") { return $Matches[1] }
+    if ($v -match '^"((?:[^"\\]|\\.)*)"') { return ($Matches[1] -replace '\\(["\\])', '$1') }
+    return ($v -replace '\s*#.*$', '').Trim()
+}
+
+function Get-Data2GModems([string] $file) {
+    $modems = @()
+    $stationName = $null
+    $m = $null
+    $section = ''
+    foreach ($line in Get-Content -LiteralPath $file) {
+        $t = $line.Trim()
+        if ($t -eq '' -or $t.StartsWith('#')) { continue }
+        if ($t -match '^\[\[\s*station\s*\]\]') { $section = 'station'; $stationName = $null; $m = $null; continue }
+        if ($t -match '^\[\[\s*station\.modem\s*\]\]') {
+            $section = 'modem'
+            $m = [ordered]@{ station = $stationName; name = ''; type = ''; host = '127.0.0.1'; enabled = 'true'
+                             cmd_port = ''; kiss_port = ''; program = ''; args = '' }
+            $modems += $m
+            continue
+        }
+        if ($t.StartsWith('[')) { $section = ''; $m = $null; continue }
+        if ($t -notmatch '^([A-Za-z0-9_]+)\s*=\s*(.*)$') { continue }
+        $key = $Matches[1]; $val = ConvertFrom-TomlValue $Matches[2]
+        if ($section -eq 'station' -and $key -eq 'name') { $stationName = $val }
+        elseif ($section -eq 'modem' -and $m.Contains($key)) { $m[$key] = $val }
+    }
+    $modems | Where-Object { $_.type -eq 'data2g' -and $_.enabled -ne 'false' }
+}
+
+# The file after --config in a program's arguments, quotes taken off.
+function Get-ConfigArg([string] $args_) {
+    if ($args_ -match '--config(?:=|\s+)"([^"]+)"') { return $Matches[1] }
+    if ($args_ -match '--config(?:=|\s+)(\S+)') { return $Matches[1] }
+    return $null
+}
+
+function Test-Port([string] $hostName, [int] $port) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { return $c.ConnectAsync($hostName, $port).Wait(1000) -and $c.Connected } catch { return $false } finally { $c.Close() }
+}
+
+# Takes input_device= and output_device= lines out of a Data2G settings file. True if any were there.
+function Remove-AudioDevices([string] $file) {
+    $text = [IO.File]::ReadAllText($file)
+    $lines = [regex]::Split($text, '(?<=\n)')
+    $keep = @($lines | Where-Object { $_ -notmatch '^\s*(input|output)_device=' })
+    if ($keep.Count -eq $lines.Count) { return $false }
+    $out = -join $keep
+    if (-not $text.EndsWith("`n")) { $out = $out.TrimEnd("`r", "`n") }
+    [IO.File]::WriteAllText($file, $out, (New-Object Text.UTF8Encoding $false))
+    return $true
+}
+
+# --- Which configuration file? ---
+
+if (-not $Config) {
+    $files = @(Get-ChildItem -LiteralPath $here -Filter *.toml -File | Sort-Object Name |
+        Where-Object { Select-String -LiteralPath $_.FullName -Quiet -Pattern '^\s*type\s*=\s*"data2g"' })
+    if ($files) {
+        Write-Host "Configurations with Data2G in ${here}:"
+        for ($i = 0; $i -lt $files.Count; $i++) { Write-Host ("  {0}. {1}" -f ($i + 1), $files[$i].Name) }
+    }
+    $answer = (Read-Host 'Configuration file (a number, a file name, or Enter for mux.toml)').Trim().Trim('"')
+    if (-not $answer) { $Config = 'mux.toml' }
+    elseif ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $files.Count) { $Config = $files[[int]$answer - 1].Name }
+    else {
+        $Config = $answer
+        if (-not [IO.Path]::GetExtension($Config)) { $Config += '.toml' }
+    }
+}
+if (-not [IO.Path]::IsPathRooted($Config)) { $Config = Join-Path $here $Config }
+if (-not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw "$Config is not there." }
+
+$modems = @(Get-Data2GModems $Config)
+if ($Station) { $modems = @($modems | Where-Object { $Station -contains $_.station }) }
+if (-not $modems) {
+    Write-Host "No Data2G in $Config$(if ($Station) { " for $($Station -join ', ')" })." -ForegroundColor Yellow
+    exit 1
+}
+
+# --- What to start ---
+
+$running = @(Get-WmiObject Win32_Process -Filter "Name like 'data2g%'" -ErrorAction SilentlyContinue)
+$todo = @()
+foreach ($m in $modems) {
+    $who = "$($m.station) $($m.name)"
+    if ($m.host -notin @('127.0.0.1', 'localhost', '::1')) { Write-Warning "${who}: on another computer ($($m.host)), start it there."; continue }
+
+    $exe = $m.program
+    if (-not $exe) {
+        $exe = @("$env:ProgramFiles\Data2G\data2g-gui.exe", "$env:LOCALAPPDATA\Programs\Data2G\data2g-gui.exe") |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    }
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { Write-Warning "${who}: program not found ($(if ($exe) { $exe } else { 'no program in the configuration' }))."; continue }
+    $dir = Split-Path -Parent $exe
+
+    $argLine = $m.args
+    $conf = Get-ConfigArg $argLine
+    if (-not $conf) {
+        # As the wizard does: the callsign's file beside the data2g.conf it copies.
+        $base = if (Test-Path -LiteralPath (Join-Path $dir 'data2g.conf')) { $dir } else { Join-Path $env:LOCALAPPDATA 'Data2G' }
+        $conf = Join-Path $base "data2g-$($m.station)-modem-mux.conf"
+        $argLine = "--config `"$conf`" $argLine".Trim()
+    }
+    if ($m.cmd_port -and $argLine -notmatch '--command-port') { $argLine += " --command-port $($m.cmd_port)" }
+    if ($m.kiss_port -and $argLine -notmatch '--kiss-port') { $argLine += " --kiss-port $($m.kiss_port)" }
+
+    if ($m.cmd_port -and (Test-Port '127.0.0.1' ([int]$m.cmd_port))) {
+        Write-Warning "${who}: something already answers on its command port $($m.cmd_port), so it is running. Not started."
+        continue
+    }
+    $same = @($running | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($conf, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($same) {
+        Write-Warning ("${who}: a Data2G with this settings file is already running (PID {0}), but its port doesn't answer: it may be hung. End it, then run this again." -f ($same.ProcessId -join ', '))
+        continue
+    }
+    if (-not (Test-Path -LiteralPath $conf)) {
+        Write-Warning "${who}: $conf is not there: Data2G starts with its own defaults and these ports. Run the mux's setup wizard to make it."
+    }
+    $todo += [pscustomobject]@{ Who = $who; Exe = $exe; Dir = $dir; Args = $argLine; Conf = $conf; Port = $m.cmd_port }
+}
+if (-not $todo) { Write-Host 'Nothing to start.'; exit 1 }
+
+# --- Windows Audio must be up first ---
+
+if ((Get-Service Audiosrv).Status -ne 'Running') {
+    Write-Warning 'The Windows Audio service is not running. Starting it (administrator rights needed)...'
+    if ($PSCmdlet.ShouldProcess('Audiosrv', 'Start service')) {
+        $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile', '-Command', 'Start-Service Audiosrv')
+        Start-Sleep -Seconds 2
+        if ((Get-Service Audiosrv).Status -ne 'Running') {
+            throw 'The Windows Audio service is still not running. Data2G was not started (it would hang). Try "net start audiosrv" from an Administrator prompt.'
+        }
+        Write-Host 'Windows Audio started. Restart Voicemeeter''s audio engine if the sound is choppy.' -ForegroundColor Green
+    }
+}
+
+# --- Start them ---
+
+$first = $true
+foreach ($t in $todo) {
+    if (-not $KeepAudio -and (Test-Path -LiteralPath $t.Conf) -and $PSCmdlet.ShouldProcess($t.Conf, 'Take out input_device and output_device')) {
+        if (Remove-AudioDevices $t.Conf) { Write-Host "$($t.Who): sound devices taken out of $($t.Conf)." }
+    }
+    if (-not $first -and $DelaySeconds -gt 0) { Start-Sleep -Seconds $DelaySeconds }
+    $first = $false
+    if ($PSCmdlet.ShouldProcess("`"$($t.Exe)`" $($t.Args)", 'Start')) {
+        $p = Start-Process -FilePath $t.Exe -ArgumentList $t.Args -WorkingDirectory $t.Dir -PassThru
+        Write-Host ("Started {0}: `"{1}`" {2} (PID {3})" -f $t.Who, $t.Exe, $t.Args, $p.Id) -ForegroundColor Green
+    }
+}
+
+# --- Did they come up? ---
+
+if (-not $WhatIfPreference) {
+    $wait = @($todo | Where-Object Port)
+    $deadline = (Get-Date).AddSeconds(20)
+    while ($wait -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        $wait = @($wait | Where-Object { -not (Test-Port '127.0.0.1' ([int]$_.Port)) })
+    }
+    foreach ($t in $todo | Where-Object Port) {
+        if ($wait -contains $t) { Write-Warning "$($t.Who): nothing on port $($t.Port) after 20 s. If its window didn't open, check the Windows Audio service." }
+        else { Write-Host "$($t.Who): up on port $($t.Port)." -ForegroundColor Green }
+    }
+}
+if (-not $KeepAudio) { Write-Host 'Now pick the sound devices in each Data2G window.' }

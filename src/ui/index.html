@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4;
+  --surface: #ffffff;
+  --surface-2: #f0f0ed;
+  --border: #e2e2dd;
+  --text: #1d1d1b;
+  --text-2: #5c5c57;
+  --text-3: #8a8a84;
+  --idle: #8a8a84;      --idle-bg: #ededea;
+  --calling: #a15c00;   --calling-bg: #fdf0dc;
+  --connected: #16794a; --connected-bg: #e1f4ea;
+  --disc: #2a62c4;      --disc-bg: #e3ecfb;
+  --warn: #b4410f;      --warn-bg: #fdebe2;
+  --tx: #c8321e;
+  --accent: #2a62c4;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --idle: #9a9a94; --idle-bg: #2a2a27;
+    --calling: #f0a640; --calling-bg: #3a2b14;
+    --connected: #4cc98a; --connected-bg: #15321f;
+    --disc: #6f9ff0; --disc-bg: #18253d;
+    --warn: #f08a5a; --warn-bg: #3b1f13;
+    --tx: #ff6a55; --accent: #6f9ff0;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --idle: #a3342b; --idle-bg: #1d0404;
+  --calling: #ff8f6b; --calling-bg: #2b0a05;
+  --connected: #ff6b5b; --connected-bg: #2a0805;
+  --disc: #e0503f; --disc-bg: #240505;
+  --warn: #ff2a1a; --warn-bg: #3d0606;
+  --tx: #ff2a1a; --accent: #ff5a4a;
+}
+/* Night: no white anywhere (it would spoil night vision). */
+:root[data-theme="night"] :is(.seg button[aria-pressed="true"], .tag.tx, .tag.session, .tag.ptt, button.armed) { color: #140202; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --idle: #9a9a94; --idle-bg: #2a2a27;
+  --calling: #f0a640; --calling-bg: #3a2b14;
+  --connected: #4cc98a; --connected-bg: #15321f;
+  --disc: #6f9ff0; --disc-bg: #18253d;
+  --warn: #f08a5a; --warn-bg: #3b1f13;
+  --tx: #ff6a55; --accent: #6f9ff0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+header h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+header .meta { color: var(--text-3); font-size: 13px; }
+header .spacer { flex: 1; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.live i { width: 8px; height: 8px; border-radius: 50%; background: var(--connected); }
+.live.down i { background: var(--warn); }
+.live.wait i { background: var(--text-3); }
+.live.down { color: var(--warn); font-weight: 600; }
+main { padding: 20px; max-width: 1280px; margin: 0 auto; }
+/* Project information: always in view at the bottom of the window. */
+.project {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 14px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.card-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.card-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.card-head .ports { color: var(--text-3); font-size: 12px; font-family: var(--mono); overflow-wrap: anywhere; }
+
+.state-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px; border-radius: 999px; font-weight: 650; font-size: 13px;
+  letter-spacing: 0.02em; text-transform: uppercase;
+}
+.pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill.Idle { color: var(--idle); background: var(--idle-bg); }
+.pill.Calling, .pill.Answering { color: var(--calling); background: var(--calling-bg); }
+.pill.Connected { color: var(--connected); background: var(--connected-bg); }
+.pill.Disconnecting { color: var(--disc); background: var(--disc-bg); }
+.pill.Calling i, .pill.Answering i, .pill.Disconnecting i { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .pill i { animation: none !important; } }
+.since { color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.link { font-size: 15px; font-weight: 550; }
+.link.none { color: var(--text-3); font-weight: 400; }
+
+.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 420px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
+.metric { background: var(--surface-2); border-radius: 8px; padding: 9px 10px; min-width: 0; }
+.metric .k { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.metric .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metric .v small { font-size: 12px; font-weight: 500; color: var(--text-2); margin-left: 3px; }
+.metric .sub { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric.tx .v { color: var(--tx); }
+.metric.held { outline: 2px solid var(--disc); outline-offset: -2px; }
+
+.conns { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); }
+.conns span { display: inline-flex; align-items: center; gap: 6px; }
+.conns i { width: 8px; height: 8px; border-radius: 50%; background: var(--border); border: 1px solid var(--text-3); }
+.conns .on i { background: var(--connected); border-color: var(--connected); }
+.conns .label { color: var(--text-3); }
+
+.counters { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-size: 12px; padding: 3px 9px; border-radius: 6px; background: var(--surface-2); color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.chip b { color: var(--text); font-weight: 650; }
+.chip.zero { opacity: 0.6; }
+.conns .label.off { color: var(--warn); font-weight: 600; }
+.chip.warn { background: var(--warn-bg); color: var(--warn); }
+.chip.warn b { color: var(--warn); }
+.alert {
+  display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn); font-size: 13px; font-weight: 600;
+}
+
+/* Phase 2: TX modem picker and per-modem table. */
+.modems { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.tx-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tx-pick .label { font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; border-right: 1px solid var(--border); background: var(--surface-2); padding: 6px 14px; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.seg button.next { box-shadow: inset 0 0 0 2px var(--calling); }
+.seg.busy button:not([aria-pressed="true"]) { opacity: 0.55; }
+.tx-pick .hint { font-size: 12px; color: var(--text-3); }
+.tx-pick .hint.next { color: var(--calling); font-weight: 600; }
+.mtable { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 2fr) 64px minmax(0, 1fr) minmax(0, 1.5fr); gap: 4px 10px; font-size: 13px; align-items: center; }
+.mtable .h { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.mtable .name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; }
+.mtable .name i { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--border); border: 1px solid var(--text-3); }
+.mtable .name.on i { background: var(--connected); border-color: var(--connected); }
+.mtable .name small { color: var(--text-3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 5px; background: var(--surface-2); color: var(--text-2); font-weight: 600; }
+.tag.tx { background: var(--accent); color: #fff; }
+.tag.listen { background: var(--connected-bg); color: var(--connected); }
+.tag.session { background: var(--connected); color: #fff; }
+.tag.busy { background: var(--calling-bg); color: var(--calling); }
+.tag.ptt { background: var(--tx); color: #fff; }
+.tag.down, .tag.silent { background: var(--warn-bg); color: var(--warn); }
+.mtable .num { font-variant-numeric: tabular-nums; text-align: right; }
+/* Phase 5: the modem's program and its Start button. */
+.prog { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: 12px; }
+.prog span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog.warn { color: var(--warn); font-weight: 600; }
+.prog button { padding: 2px 10px; font-size: 12px; flex: none; }
+.mtable .ver { font-size: 12px; color: var(--text); overflow-wrap: anywhere; line-height: 1.3; }
+.mtable .ver small { display: block; color: var(--text-3); font-size: 11px; }
+.mtable .ver.none { color: var(--text-3); }
+.mtable .heard { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.actions { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+.actions .hint { color: var(--text-3); font-size: 12px; flex: 1; }
+button {
+  font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+button:hover:not(:disabled) { border-color: var(--text-3); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.armed { background: var(--warn); border-color: var(--warn); color: #fff; }
+/* Header: links, as on the other pages; Restart and Shut down are buttons drawn as links. */
+header a, header button.link { font: inherit; color: var(--accent); text-decoration: none; background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; }
+header a:hover, header button.link:hover:not(:disabled) { text-decoration: underline; }
+header button.link.armed, :root[data-theme="night"] header button.link.armed { background: none; color: var(--warn); font-weight: 600; }
+/* `hidden` must win over the display set below (the shut-down bar showed all the time). */
+[hidden] { display: none !important; }
+.sysbar { margin: 14px auto 0; max-width: 1240px; padding: 12px 16px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.sysbar label { display: flex; gap: 8px; align-items: flex-start; color: var(--text); }
+.sysbar .sd-buttons { display: flex; gap: 8px; }
+.sysbar.info { background: var(--surface-2); color: var(--text); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+section.log { margin-top: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.log-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.log-head h2 { margin: 0; font-size: 15px; font-weight: 650; flex: 1; }
+.log-head label { font-size: 13px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+.rows { max-height: 460px; overflow-y: auto; }
+.row {
+  display: grid; grid-template-columns: 78px 64px 1fr; gap: 10px; padding: 5px 16px;
+  font-size: 13px; border-left: 3px solid transparent;
+}
+.row:nth-child(even) { background: var(--surface-2); }
+.row .t { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
+.row .i { color: var(--text-2); font-weight: 600; }
+.row .m { overflow-wrap: anywhere; }
+.row.debug .m { color: var(--text-3); }
+.row.warn { border-left-color: var(--warn); }
+.row.warn .m { color: var(--warn); font-weight: 600; }
+.empty { padding: 20px 16px; color: var(--text-3); font-size: 13px; }
+@media (max-width: 520px) {
+  main { padding: 16px; }
+  .row { grid-template-columns: 64px 1fr; }
+  .row .i { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Modem Multiplexer</h1>
+  <span class="meta" id="meta"></span>
+  <span class="spacer"></span>
+  <a href="/config">Configuration</a>
+  <a href="/about" title="What the Modem Multiplexer is for, and testing experimental modems on the air">About</a>
+  <button class="link" id="restart" title="Stop everything and start again from the configuration file. VarAC's links drop for a few seconds; the modem programs keep running.">Restart</button>
+  <button class="link" id="shutdown" title="Stop the multiplexer (and, if you choose, the modem programs) and exit.">Shut down</button>
+  <span class="live wait" id="live"><i></i><span>connecting…</span></span>
+</header>
+<div class="sysbar" id="sysbar" hidden>
+  <div id="sd-ask">
+    <b>Shut down the multiplexer?</b> VarAC loses its modems until it is started again.
+    <label><input type="checkbox" id="sd-modems" checked> Also close the modem programs of every callsign (each is asked to close, so it saves its settings; one still open after 15 s is closed by force)</label>
+    <span class="sd-buttons"><button class="armed" id="sd-go">Shut down</button><button id="sd-cancel">Cancel</button></span>
+  </div>
+  <div id="sd-msg" hidden></div>
+</div>
+<main>
+  <div class="cards" id="cards"></div>
+
+  <section class="log" aria-label="Event log">
+    <div class="log-head">
+      <h2>Events</h2>
+      <label>Instance <select id="f-inst"><option value="">All</option></select></label>
+      <label><input type="checkbox" id="f-debug"> Show detail</label>
+      <label><input type="checkbox" id="f-warn"> Warnings only</label>
+    </div>
+    <div class="rows" id="rows"><div class="empty">No events yet.</div></div>
+  </section>
+</main>
+<footer class="project" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let snapshot = null;
+let clockSkew = 0;            // server now - browser now, seconds
+let lastSeq = 0;
+let events = [];
+const armed = new Map();      // instance -> time the confirm expires
+const txPending = new Map();  // instance -> modem asked for, until the next status
+const startPending = new Set(); // "station/modem" being started (phase 5)
+const MAX_EVENTS = 1500;
+
+const prefs = (() => {
+  try { return JSON.parse(localStorage.getItem("mux-prefs") || "{}"); } catch { return {}; }
+})();
+function savePrefs() { try { localStorage.setItem("mux-prefs", JSON.stringify(prefs)); } catch {} }
+$("f-debug").checked = !!prefs.debug;
+$("f-warn").checked = !!prefs.warn;
+
+function serverNow() { return Date.now() / 1000 + clockSkew; }
+
+function dur(secs) {
+  secs = Math.max(0, Math.floor(secs));
+  const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
+  if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m) return `${m}m ${String(s).padStart(2, "0")}s`;
+  return `${s}s`;
+}
+
+function clock(t) {
+  const d = new Date(t * 1000);
+  return d.toLocaleTimeString([], { hour12: false });
+}
+
+function parseBitrate(line) {
+  const m = /BITRATE\s*\((\d+)\)\s+(\d+)\s*bps(?:\s+(RX|TX))?/i.exec(line || "");
+  return m ? { level: m[1], rate: m[2], dir: m[3] || "" } : null;
+}
+
+function linkText(s) {
+  if (!s.link) return null;
+  const [a, b, bw] = s.link.split(/\s+/);
+  return `${a} → ${b}` + (bw ? ` · ${bw} Hz` : "");
+}
+
+function chip(label, n, warn) {
+  return `<span class="chip${warn && n ? " warn" : ""}${n ? "" : " zero"}"><b>${n}</b> ${esc(label)}</span>`;
+}
+
+// The build: version and the git commit it was made from (linked on GitHub when it is a
+// commit there, i.e. not "unknown" or with "+changes").
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+const TYPE = { Mercury: "Mercury", Vara: "VARA", Data2G: "Data2G" };
+// The modem's answer to VERSION, which the mux asks every modem when it connects.
+function verText(v) { return v ? v.replace(/^VERSION\s+/i, "") : null; }
+// [main line, second line]: what the modem reports, and the version its program file carries
+// (Mercury: from mercury.exe -V, its real version, since it always reports "VARA version
+// 4.9.0 registered").
+function verLines(s, m) {
+  const p = (snapshot.programs || []).find(p => p.station === s.name && p.modem === m.name);
+  const rep = verText(m.version), file = p?.file_version || null;
+  if (m.modem_type === "Mercury" && file) return [file, m.version ? `reports: ${m.version}` : null];
+  return [rep || (m.connected ? "asking…" : "–"), file ? `program: ${file}` : null];
+}
+
+// Phase 5: the modem's program (from the configuration file), its state and a Start button.
+function progCell(s, m) {
+  const p = (snapshot.programs || []).find(p => p.station === s.name && p.modem === m.name);
+  if (!p) return `<span class="prog" title="No program set for ${esc(m.name)} on the Configuration page">–</span>`;
+  const key = `${s.name}/${m.name}`;
+  const running = p.state === "running" || p.state === "starting" || startPending.has(key);
+  const text = startPending.has(key) || p.state === "starting" ? "starting…"
+    : p.state === "running" ? (m.connected ? `started by the mux` : `started ${dur(serverNow() - p.since)} ago, port not answering yet`)
+    : m.connected ? "running"
+    : p.state === "exited" ? `exited${p.exit_code != null ? ` (code ${p.exit_code})` : ""} ${dur(serverNow() - p.since)} ago`
+    : p.state === "failed" ? "couldn't start"
+    : "not running";
+  const warn = !m.connected && (p.state === "exited" || p.state === "failed");
+  const title = [p.program + (p.args ? ` ${p.args}` : ""), p.pid ? `process ${p.pid}` : "", p.error || "",
+    p.start_with_mux ? "Starts with the mux" : ""].filter(Boolean).join("\n");
+  const btn = !m.connected && !running
+    ? `<button data-act="start" data-name="${esc(s.name)}" data-modem="${esc(m.name)}" title="Start ${esc(p.program)}">Start</button>` : "";
+  return `<span class="prog${warn ? " warn" : ""}" title="${esc(title)}"><span>${esc(text)}</span>${btn}</span>`;
+}
+
+function modemsPanel(s) {
+  const inSession = s.state !== "Idle";
+  const tx = s.modems.find(m => m.tx);
+  const next = s.modems.find(m => m.pending_tx);
+  const pending = txPending.get(s.name);
+  const buttons = s.modems.map(m => {
+    const busy = pending === m.name;
+    const title = m.connected ? (m.tx ? "TX modem" : `Make ${m.name} the TX modem`) : `${m.name} is not connected`;
+    return `<button data-act="tx" data-name="${esc(s.name)}" data-modem="${esc(m.name)}"` +
+      ` aria-pressed="${m.tx}" class="${m.pending_tx ? "next" : ""}" title="${esc(title)}" ${busy ? "disabled" : ""}>` +
+      `${esc(m.name)}${m.connected ? "" : " ⚠"}</button>`;
+  }).join("");
+  const hint = next ? `${next.name} takes over after this QSO`
+    : inSession ? "Changes after this QSO"
+    : tx && !tx.connected ? `${tx.name} is not connected: calls won't go out`
+    : s.modems.filter(m => m.listening).length > 1
+      ? "Calls, CQs and broadcasts go out on the TX modem; every listening modem answers calls."
+      : "Calls, CQs and broadcasts go out on the TX modem; only it listens.";
+  const hintClass = next || (tx && !tx.connected && !inSession) ? "hint next" : "hint";
+  const rows = s.modems.map(m => {
+    const tags = [
+      m.tx ? `<span class="tag tx">TX</span>` : "",
+      m.pending_tx ? `<span class="tag busy">next TX</span>` : "",
+      m.listening ? `<span class="tag listen">listening</span>` : "",
+      m.session ? `<span class="tag session">session</span>` : "",
+      m.busy ? `<span class="tag busy">BUSY</span>` : "",
+      m.ptt ? `<span class="tag ptt">PTT</span>` : "",
+      m.silent ? `<span class="tag silent">silent</span>` : "",
+      m.connected ? "" : `<span class="tag down">not connected</span>`,
+    ].join("") || `<span class="tag">idle</span>`;
+    const heard = m.last_rx ? `${dur(serverNow() - m.last_rx)} ago` : "–";
+    const sn = m.sn == null ? "–" : `${m.sn.toFixed(1)} dB`;
+    const [v1, v2] = verLines(s, m);
+    const known = v2 || verText(m.version);
+    return `<span class="name ${m.connected ? "on" : ""}" title="${esc(TYPE[m.modem_type] || "")}"><i></i>${esc(m.name)}</span>` +
+      `<span class="ver${known ? "" : " none"}">${esc(v1)}${v2 ? `<small>${esc(v2)}</small>` : ""}</span>` +
+      `<span class="tags">${tags}</span><span class="num">${sn}</span><span class="heard">${heard}</span>${progCell(s, m)}`;
+  }).join("");
+  return `<div class="modems">
+      <div class="tx-pick">
+        <span class="label">TX modem</span>
+        <span class="seg${inSession ? " busy" : ""}" role="group" aria-label="TX modem for ${esc(s.name)}">${buttons}</span>
+        <span class="${hintClass}">${esc(hint)}</span>
+      </div>
+      <div class="mtable">
+        <span class="h">Modem</span><span class="h">Version</span><span class="h">State</span><span class="h num">SN</span><span class="h">Heard</span><span class="h">Program</span>
+        ${rows}
+      </div>
+    </div>`;
+}
+
+function card(s) {
+  const c = s.counters;
+  const mname = {Mercury: "Mercury", Vara: "VARA", Data2G: "Data2G"}[s.modem_type] || "the modem";
+  const mtitle = mname === "the modem" ? "Modem" : mname;
+  const br = parseBitrate(s.bitrate);
+  const link = linkText(s);
+  const active = s.state !== "Idle";
+  const isArmed = (armed.get(s.name) || 0) > Date.now();
+  const sn = s.sn == null ? "–" : s.sn.toFixed(1);
+  const btnLabel = isArmed
+    ? "Click again to confirm"
+    : s.state === "Disconnecting" && !s.disconnect_held ? "Close session now" : "Force disconnect";
+  const hint = s.state === "Disconnecting" && !s.disconnect_held
+    ? `Waiting for ${mname}. Closing now tells VarAC the link is down.`
+    : s.disconnect_held ? `Holding VarAC's disconnect until ${mname}'s buffer is empty.`
+    : active ? `Sends DISCONNECT to ${mname}.` : "No link.";
+
+  const warnChips = [
+    chip("data lost", c.data_loss, true),
+    chip("possible loss", c.unsent_acked, true),
+    chip("leaked data", c.leaks, true),
+    chip("watchdog", c.watchdogs, true),
+    chip("ABORT fallbacks", c.abort_fallbacks, true),
+    chip("modem silent", c.modem_silent, true),
+    chip("broadcasts too long", c.broadcasts_too_long, true),
+    chip("mode not set", c.listen_mode_failures, true),
+  ].join("");
+  // F14: the listen mode Mercury reports, against the one the mux keeps it on.
+  const modeName = (m) => m ? m.split(" ").slice(1).join(" ") : null;
+  const lm = modeName(s.listen_mode), lt = modeName(s.listen_mode_target);
+  const modeLabel = !lt ? (lm ? `<span class="label">Broadcast mode ${esc(lm)}</span>` : "")
+    : lm === lt ? `<span class="label">Broadcast mode ${esc(lm)}</span>`
+    : `<span class="label off">Broadcast mode ${lm ? esc(lm) : "?"} (want ${esc(lt)})</span>`;
+  const quiet = s.modem_last_rx ? serverNow() - s.modem_last_rx : null;
+  // Phase 2: a station with several modems gets the TX modem picker and a row per modem.
+  const multi = s.modems && s.modems.length > 1;
+  const target = multi ? s.modems.map(m => m.name).join(" + ") : `${mtitle} ${s.modem}`;
+  const modemsRow = multi ? modemsPanel(s) : "";
+  const alert = s.modem_silent
+    ? `<div class="alert" role="alert">⚠ Nothing from ${mname} for ${dur(quiet ?? 0)}. It sends IAMALIVE every 60 s. Check that ${mname} is running and its sound card is working.</div>`
+    : "";
+
+  return `
+  <article class="card" data-name="${esc(s.name)}">
+    <div class="card-head">
+      <h2>${esc(s.name)}</h2>
+      <span class="ports">VarAC ${esc(s.listen)} → ${esc(target)}</span>
+    </div>
+    <div class="state-row">
+      <span class="pill ${esc(s.state)}"><i></i>${esc(s.state)}</span>
+      <span class="since">for ${dur(serverNow() - s.state_since)}</span>
+    </div>
+    ${alert}
+    <div class="link ${link ? "" : "none"}">${link ? esc(link) : "No link"}</div>
+    <div class="metrics">
+      <div class="metric"><div class="k">SN</div><div class="v">${sn}<small>dB</small></div><div class="sub">${esc(mtitle)}'s estimate</div></div>
+      <div class="metric"><div class="k">Speed</div><div class="v">${br ? esc(br.rate) : "–"}<small>${br ? "bps" : ""}</small></div><div class="sub">${br ? `level ${esc(br.level)} ${esc(br.dir)}` : "&nbsp;"}</div></div>
+      <div class="metric${s.disconnect_held ? " held" : ""}"><div class="k">Buffer</div><div class="v">${s.queued}<small>B</small></div><div class="sub">${s.disconnect_held ? "disconnect held" : s.queued_shown != null ? `VarAC sees ${s.queued_shown} (F16)` : `queued in ${mname}`}</div></div>
+      <div class="metric${s.ptt ? " tx" : ""}"><div class="k">PTT</div><div class="v">${s.ptt ? "TX" : "RX"}</div><div class="sub">${s.ptt ? "transmitting" : "receiving"}</div></div>
+    </div>
+    <div class="conns">
+      <span class="label">VarAC links</span>
+      <span class="${s.connections.cmd ? "on" : ""}"><i></i>cmd</span>
+      <span class="${s.connections.data ? "on" : ""}"><i></i>data</span>
+      ${s.has_kiss ? `<span class="${s.connections.kiss ? "on" : ""}"><i></i>KISS</span>` : ""}
+      <span class="label">${esc(mtitle)} links</span>
+      <span class="${s.modem_links.cmd ? "on" : ""}"><i></i>cmd</span>
+      <span class="${s.modem_links.data ? "on" : ""}"><i></i>data</span>
+      ${s.has_kiss ? `<span class="${s.modem_links.kiss ? "on" : ""}"><i></i>KISS</span>` : ""}
+      ${s.mycall ? `<span class="label">MYCALL ${esc(s.mycall)}</span>` : ""}
+      ${s.cq ? `<span class="label">sending CQ / beacon / broadcast</span>` : ""}
+      ${quiet != null ? `<span class="label">${esc(mtitle)} heard ${dur(quiet)} ago</span>` : ""}
+      ${modeLabel}
+      ${!multi && s.modems && s.modems.length === 1 ? (([a, b]) => `<span class="label">Version ${esc(a)}${b ? ` (${esc(b)})` : ""}</span>`)(verLines(s, s.modems[0])) : ""}
+      ${!multi && s.modems && s.modems.length === 1 && (snapshot.programs || []).some(p => p.station === s.name) ? `<span class="label">Program</span>${progCell(s, s.modems[0])}` : ""}
+    </div>
+    ${modemsRow}
+    <div class="counters">
+      ${chip("sessions", c.sessions)}
+      ${chip("keepalives removed", c.keepalives)}
+      ${chip("disconnects held", c.disconnects_held)}
+      ${chip("repeat disconnects", c.duplicate_disconnects)}
+      ${chip("idle writes dropped", c.idle_drops)}
+      ${chip("BITRATE rewritten", c.bitrate_rewrites)}
+      ${chip("BUFFER estimates", c.buffer_estimates)}
+      ${chip("CLEANTXBUFFER answered", c.cleantxbuffer_answers)}
+      ${chip("broadcasts", c.broadcasts)}
+      ${warnChips}
+    </div>
+    <div class="actions">
+      <span class="hint">${esc(hint)}</span>
+      <button data-act="disc" data-name="${esc(s.name)}" class="${isArmed ? "armed" : ""}" ${active ? "" : "disabled"}>${btnLabel}</button>
+    </div>
+  </article>`;
+}
+
+let pointerHeld = false;   // don't replace a button between mouse-down and click
+document.addEventListener("pointerdown", () => { pointerHeld = true; });
+document.addEventListener("pointerup", () => setTimeout(() => { pointerHeld = false; }, 0));
+
+function renderCards() {
+  if (!snapshot || pointerHeld) return;
+  $("cards").innerHTML = snapshot.instances.map(card).join("");
+  $("meta").textContent = `v${snapshot.version} · ${snapshot.commit || "unknown"} · up ${dur(serverNow() - snapshot.started)}`;
+  $("build").innerHTML = buildHtml(snapshot);
+  const sel = $("f-inst");
+  const have = new Set([...sel.options].map((o) => o.value));
+  for (const s of snapshot.instances) {
+    if (!have.has(s.name)) sel.add(new Option(s.name, s.name));
+  }
+  if (prefs.inst && sel.value !== prefs.inst && have.has(prefs.inst)) sel.value = prefs.inst;
+}
+
+function renderEvents() {
+  const inst = $("f-inst").value, showDebug = $("f-debug").checked, warnOnly = $("f-warn").checked;
+  const rows = [];
+  for (let i = events.length - 1; i >= 0 && rows.length < 600; i--) {
+    const e = events[i];
+    if (inst && e.inst !== inst) continue;
+    if (e.level === "debug" && !showDebug) continue;
+    if (warnOnly && e.level !== "warn") continue;
+    rows.push(`<div class="row ${e.level}"><span class="t">${clock(e.t)}</span><span class="i">${esc(e.inst)}</span><span class="m">${e.level === "warn" ? "⚠ " : ""}${esc(e.text)}</span></div>`);
+  }
+  $("rows").innerHTML = rows.length ? rows.join("") : `<div class="empty">No matching events.</div>`;
+}
+
+function setLive(ok, msg) {
+  const el = $("live");
+  el.classList.toggle("down", !ok);
+  el.classList.remove("wait");
+  el.lastElementChild.textContent = msg;
+}
+
+async function poll() {
+  try {
+    const [st, ev] = await Promise.all([
+      fetch("/api/status", { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+      fetch(`/api/events?after=${lastSeq}`, { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+    ]);
+    if (snapshot && st.started !== snapshot.started) { events = []; lastSeq = 0; } // mux restarted
+    snapshot = st;
+    clockSkew = st.now - Date.now() / 1000;
+    if (ev.events.length) {
+      events.push(...ev.events);
+      lastSeq = ev.events[ev.events.length - 1].seq;
+      if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+      renderEvents();
+    }
+    renderCards();
+    setLive(true, "live");
+  } catch (err) {
+    setLive(false, "multiplexer not reachable");
+  }
+}
+
+$("cards").addEventListener("click", async (ev) => {
+  const startBtn = ev.target.closest("button[data-act=start]");
+  if (startBtn && !startBtn.disabled) {
+    const { name, modem } = startBtn.dataset;
+    const key = `${name}/${modem}`;
+    startPending.add(key);
+    renderCards();
+    try {
+      // A refusal or failure is reported in the event log by the mux.
+      await fetch(`/api/instances/${encodeURIComponent(name)}/modems/${encodeURIComponent(modem)}/start`, { method: "POST", headers: { "X-Mux": "1" } });
+    } finally {
+      startPending.delete(key);
+      poll();
+    }
+    return;
+  }
+  const txBtn = ev.target.closest("button[data-act=tx]");
+  if (txBtn && !txBtn.disabled) {
+    const { name, modem } = txBtn.dataset;
+    // Already the TX modem with nothing queued, or already queued: nothing to do.
+    if (txBtn.classList.contains("next")) return;
+    if (txBtn.getAttribute("aria-pressed") === "true" && !snapshot?.instances.find(s => s.name === name)?.modems.some(m => m.pending_tx)) return;
+    txPending.set(name, modem);
+    renderCards();
+    try {
+      await fetch(`/api/instances/${encodeURIComponent(name)}/tx/${encodeURIComponent(modem)}`, { method: "POST", headers: { "X-Mux": "1" } });
+    } finally {
+      txPending.delete(name);
+      poll();
+    }
+    return;
+  }
+  const btn = ev.target.closest("button[data-act=disc]");
+  if (!btn || btn.disabled) return;
+  const name = btn.dataset.name;
+  if ((armed.get(name) || 0) <= Date.now()) {
+    armed.set(name, Date.now() + 4000);       // two-step confirm, no browser dialog
+    renderCards();
+    setTimeout(renderCards, 4100);
+    return;
+  }
+  armed.delete(name);
+  btn.disabled = true;
+  try {
+    await fetch(`/api/instances/${encodeURIComponent(name)}/disconnect`, { method: "POST", headers: { "X-Mux": "1" } });
+  } finally {
+    poll();
+  }
+});
+
+for (const id of ["f-inst", "f-debug", "f-warn"]) {
+  $(id).addEventListener("change", () => {
+    prefs.inst = $("f-inst").value; prefs.debug = $("f-debug").checked; prefs.warn = $("f-warn").checked;
+    savePrefs();
+    renderEvents();
+  });
+}
+
+poll();
+// Restart (two clicks) and Shut down (asks first), for the whole multiplexer.
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function postJson(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "X-Mux": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+function sysMsg(text, info) {
+  const bar = $("sysbar");
+  bar.hidden = false;
+  bar.className = "sysbar" + (info ? " info" : "");
+  $("sd-ask").hidden = true;
+  $("sd-msg").hidden = false;
+  $("sd-msg").textContent = text;
+}
+function hideSys() { $("sysbar").hidden = true; $("sd-ask").hidden = false; $("sd-msg").hidden = true; }
+let restartTimer = null;
+$("restart").addEventListener("click", async () => {
+  const b = $("restart");
+  if (b.dataset.armed !== "1") {
+    b.dataset.armed = "1"; b.classList.add("armed"); b.textContent = "Click again to restart";
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => { b.dataset.armed = ""; b.classList.remove("armed"); b.textContent = "Restart"; }, 4000);
+    return;
+  }
+  clearTimeout(restartTimer);
+  b.disabled = true; b.textContent = "Restarting…";
+  const before = snapshot && snapshot.started;
+  try { await postJson("/api/restart", {}); }
+  catch (err) { sysMsg(`Not restarted: ${err.message}`); b.disabled = false; b.dataset.armed = ""; b.classList.remove("armed"); b.textContent = "Restart"; return; }
+  sysMsg("Restarting the multiplexer… this page reloads when it is back.", true);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    await sleepMs(700);
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (r.ok && (await r.json()).started !== before) { location.reload(); return; }
+    } catch {}
+  }
+  sysMsg("The multiplexer hasn't come back after 30 s. Check its console window for an error (a port in use, for example).");
+  b.disabled = false; b.dataset.armed = ""; b.classList.remove("armed"); b.textContent = "Restart";
+});
+$("shutdown").addEventListener("click", () => {
+  const bar = $("sysbar");
+  if (!bar.hidden && !$("sd-ask").hidden) { hideSys(); return; }
+  bar.className = "sysbar"; bar.hidden = false; $("sd-ask").hidden = false; $("sd-msg").hidden = true;
+});
+$("sd-cancel").addEventListener("click", hideSys);
+$("sd-go").addEventListener("click", async () => {
+  const closeModems = $("sd-modems").checked;
+  $("sd-go").disabled = $("sd-cancel").disabled = true;
+  try { await postJson("/api/shutdown", { close_modems: closeModems }); }
+  catch (err) { sysMsg(`Not shut down: ${err.message}`); $("sd-go").disabled = $("sd-cancel").disabled = false; return; }
+  $("restart").disabled = $("shutdown").disabled = true;
+  sysMsg(closeModems ? "Closing the modem programs (up to 15 s), then shutting down…" : "Shutting down…", true);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 40000) {
+    await sleepMs(700);
+    try { await fetch("/api/status", { cache: "no-store" }); } catch { break; }  // gone
+  }
+  sysMsg("The Modem Multiplexer has shut down. Start it again with modem-mux.exe; you can close this page.", true);
+});
+setInterval(poll, 1000);
+// The bottom bar is fixed in view: keep room for it at the end of the page, whatever its
+// height (it wraps on narrow windows).
+(() => {
+  const bar = document.querySelector("footer.project");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

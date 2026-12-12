@@ -1,0 +1,24 @@
+target/
+# release zips (utils-release/make-release.ps1)
+dist/
+logs/
+# local audio recordings (large) and each operator's own config
+recordings/
+mux.toml
+mux-*.toml
+# backups the setup wizard and the configuration page make before changing a file
+*.toml.bak
+# Data2G settings the setup wizard makes per callsign, and their backups
+data2g-*-modem-mux.conf
+data2g-*-modem-mux.conf.*.bak
+# kept locally, not published: on-air captures (contain other operators' traffic),
+# third-party documents
+data/
+docs/VARA Protocol Native TNC Commands.pdf
+# packet captures (local)
+captures/
+# TX modem picked on the status page (phase 2), saved next to the config
+*.tx.json
+*.tx.json.tmp
+utils-sound-card/NoiseGenerator.settings.json
+utils-sound-card/NoiseGenerator.log.csv

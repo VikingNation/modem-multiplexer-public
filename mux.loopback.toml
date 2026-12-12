@@ -1,0 +1,35 @@
+# modem-mux LOOPBACK configuration: two stations on one PC with Mercury, for bench testing.
+# (For normal use with one station, start from mux.example.toml instead; for VARA and Data2G
+# together on this bench, see mux.multi.toml.)
+#
+#   target\release\modem-mux.exe -c mux.loopback.toml
+#
+# Two VarAC instances (VARA ports 8300/8100 and 8400/8101) and two Mercury instances
+# (Start-Mercury.bat loopback), joined through Voicemeeter. Each [[station]] runs on its own:
+# it sees only its own VarAC and its own Mercury.
+# In each Mercury INI: arq_tcp_base_port = cmd_port, broadcast_tcp_port = kiss_port.
+# The data port is always the command port + 1, on both sides.
+
+[[station]]
+name = "N0CALL"
+listen_host = "127.0.0.1"
+listen_cmd_port = 8300      # VarAC: VARA command port (data 8301)
+listen_kiss_port = 8100     # VarAC: VARA KISS port
+
+  [[station.modem]]
+  name = "Mercury"
+  type = "mercury"
+  host = "127.0.0.1"
+  cmd_port = 18300          # C:\Program Files\MercuryHF: arq_tcp_base_port (data 18301)
+  kiss_port = 18100         # broadcast_tcp_port
+
+[[station]]
+name = "N1CALL"
+listen_cmd_port = 8400
+listen_kiss_port = 8101
+
+  [[station.modem]]
+  name = "Mercury"
+  type = "mercury"
+  cmd_port = 18400          # C:\Program Files\MercuryHF-Instance2
+  kiss_port = 18101

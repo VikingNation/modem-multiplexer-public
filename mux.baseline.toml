@@ -1,0 +1,67 @@
+# modem-mux in RECORD-ONLY mode, for the VarAC baseline tests (docs/02-varac-baseline-tests.md).
+# Every fix-up that changes, holds, drops or adds traffic is off, so the traffic logs show
+# exactly what VarAC and the modem said to each other. Use the same file for every modem
+# (VARA, Mercury, ...) so the logs can be compared line for line: the modem's type is learnt
+# from its VERSION reply (type = "auto"). For Data2G, see mux.baseline-data2g.toml.
+#
+#   target\release\modem-mux.exe -c mux.baseline.toml
+#
+# Move the modem's ports to the cmd_port / kiss_port below (VARA: Settings > TCP/KISS ports;
+# Mercury: arq_tcp_base_port / broadcast_tcp_port in its INI). VarAC stays on 8300/8100.
+
+[log]
+dir = "logs/baseline"
+traffic = true
+level = "info"
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"
+
+[fixups]
+strip_cmd_keepalive = false
+strip_data_keepalive = false
+strip_lone_keepalive_in_message = false
+hold_disconnect_secs = 0.0
+drop_idle_data = false
+clean_tx_buffer = false
+dedupe_disconnect = false
+disconnect_watchdog_secs = 0.0
+watchdog_send_abort = false
+abort_fallback_secs = 0.0
+rewrite_bitrate = false
+connect_timeout_secs = 0.0
+send_unencrypted_link = false
+modem_silence_warn_secs = 150.0   # warning only; sends nothing
+broadcast_mode = -1               # don't touch the modem's listen mode
+estimate_buffer = false           # pass Mercury's BUFFER through unchanged
+answer_cleantxbuffer = false      # pass Mercury's reply through unchanged
+reset_app_on_modem_close = false  # close VarAC's connection the way the modem did
+listen_off_when_app_gone = false  # send the modem nothing of our own
+abort_as_disconnect_secs = 0.0
+dead_link_secs = 0.0
+data2g_bitrate = false
+version_to_app = ""
+data2g_snr = false
+
+[[station]]
+name = "N0CALL"
+listen_cmd_port = 8300
+listen_kiss_port = 8100
+
+  [[station.modem]]
+  name = "modem"
+  type = "auto"
+  cmd_port = 18300
+  kiss_port = 18100
+
+[[station]]
+name = "N1CALL"
+listen_cmd_port = 8400
+listen_kiss_port = 8101
+
+  [[station.modem]]
+  name = "modem"
+  type = "auto"
+  cmd_port = 18400
+  kiss_port = 18101

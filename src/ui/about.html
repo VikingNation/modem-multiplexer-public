@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About · Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
+  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
+  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
+  --accent: #2a62c4; --accent-bg: #e3ecfb;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+    --accent: #7aa5f0; --accent-bg: #1b2a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+  --accent: #7aa5f0; --accent-bg: #1b2a45;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
+  --accent: #ff5a4a; --accent-bg: #2a0606;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header a { color: var(--accent); text-decoration: none; }
+.spacer { flex: 1; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 24px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+p { margin: 0 0 10px; color: var(--text-2); }
+p:last-child { margin-bottom: 0; }
+section.notice { border-left: 4px solid var(--warn); }
+.source { font-size: 12px; color: var(--text-3); }
+a { color: var(--accent); }
+.project {
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+button { font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 7px; cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+button:hover:not(:disabled) { border-color: var(--text-3); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.row .hint { font-size: 12px; color: var(--text-3); }
+[hidden] { display: none !important; }
+pre.disclaimer { margin: 12px 0 0; padding: 14px 16px; max-height: 60vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; color: var(--text); }
+.error { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); white-space: pre-wrap; }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+</style>
+</head>
+<body>
+<header>
+  <h1>About</h1>
+  <span class="spacer"></span>
+  <a href="/config">Configuration</a>
+  <a href="/">← Status</a>
+</header>
+<main>
+  <section>
+    <h2>Modem Multiplexer</h2>
+    <p>The Modem Multiplexer lets all your modems run at once and receive traffic, so several modems work seamlessly with VarAC.</p>
+    <p>It is a TCP multiplexer that sits between VarAC and HF/FM modems (VARA, Mercury and Data2G) and monitors all of them. VarAC sees one VARA modem; behind it, every modem listens, whichever modem hears a call answers it, and your own calls, CQs and broadcasts go out on the transmit modem you pick on the status page. The multiplexer also makes each modem's TNC/KISS implementation compatible with VARA's.</p>
+    <p>User guide: <a href="/user-guide.pdf" target="_blank" rel="noopener">Modem Multiplexer user guide (PDF)</a><br>
+    Source: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">github.com/VikingNation/modem-multiplexer-public</a></p>
+  </section>
+  <section class="notice">
+    <h2>Testing experimental modems on the air</h2>
+    <p>The Amateur Radio Safety Foundation, Inc. (ARSFI) supports the development and testing of new amateur radio modems on the air. To ensure Winlink reliability during development, developers and operators should use only direct, peer-to-peer (P2P) mode for testing experimental modems. Please avoid conducting experimental sessions on production Winlink Radio Message Server (RMS) gateways and the Common Message Server (CMS) network within the limited ACDS sub-bands, which we share with other services using automatic control of a digital station per 47 CFR § 97.221(b)—the ACDS sub-bands.</p>
+    <p>In the USA, the FCC Part 97.221(b) restricts automatic controlled unattended stations (ACDS). For instance, on 40 meters, the designated segment is from 7.100 to 7.105 MHz, just 5 kHz wide. A single 2.7 kHz signal would occupy more than half of that! Using the same frequencies as operational gateways reduces space for regular message traffic and emergency/backup communications. Also, consider other programs and services besides Winlink with its 250 plus US RMS Gateways under the FCC rules for automatically controlled digital stations.</p>
+    <p>To coordinate P2P tests, please work with another operator and select authorized frequencies away from active Winlink gateway subbands. The rules permit wide bandwidths outside the ACDS sub-bands only if stations have a control operator present during transmissions. Direct testing allows developers to assess modem performance, identify issues, and share findings while maintaining routine Winlink RMS gateway station availability.</p>
+    <p class="source">Source: “Testing of Experimental Modems using Winlink”, posted by VA3ZTF on behalf of Chris Steinhardt, President, ARSFI, in the Winlink Programs Group: <a href="https://groups.google.com/g/winlink-programs-group/c/atkbn03wSyg" target="_blank" rel="noopener">groups.google.com/g/winlink-programs-group</a> (visible to the group's members).</p>
+  </section>
+  <section class="doc" data-file="disclaimer" data-label="disclaimer">
+    <h2>Disclaimer and terms of use</h2>
+    <div class="row">
+      <button class="doc-btn" aria-expanded="false" aria-controls="disclaimer-text">Show the disclaimer</button>
+      <span class="hint doc-from"></span>
+    </div>
+    <div class="error doc-err" role="alert" hidden></div>
+    <pre class="disclaimer doc-text" id="disclaimer-text" tabindex="0" hidden></pre>
+  </section>
+  <section class="doc" data-file="license" data-label="licence">
+    <h2>Licence</h2>
+    <p>The Modem Multiplexer is open source under the MIT License: you may use, copy, change and share it, as long as the copyright notice and the licence go with it.</p>
+    <div class="row">
+      <button class="doc-btn" aria-expanded="false" aria-controls="license-text">Show the licence</button>
+      <span class="hint doc-from"></span>
+    </div>
+    <div class="error doc-err" role="alert" hidden></div>
+    <pre class="disclaimer doc-text" id="license-text" tabindex="0" hidden></pre>
+  </section>
+  <section class="doc" data-file="notices" data-label="third-party notices">
+    <h2>Third-party notices</h2>
+    <p>The program is built with open-source libraries by other authors. Their licences ask that their copyright notices go with every copy: here they are.</p>
+    <div class="row">
+      <button class="doc-btn" aria-expanded="false" aria-controls="notices-text">Show the third-party notices</button>
+      <span class="hint doc-from"></span>
+    </div>
+    <div class="error doc-err" role="alert" hidden></div>
+    <pre class="disclaimer doc-text" id="notices-text" tabindex="0" hidden></pre>
+  </section>
+</main>
+<div class="bottom">
+<div class="project" role="contentinfo" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</div>
+</div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+// The Disclaimer and Licence buttons: DISCLAIMER.txt and LICENSE, read by the mux each time one
+// is opened (GET /api/about/<file>).
+for (const sec of document.querySelectorAll("section.doc")) {
+  const file = sec.dataset.file, label = sec.dataset.label;
+  const btn = sec.querySelector(".doc-btn"), text = sec.querySelector(".doc-text"),
+    errBox = sec.querySelector(".doc-err"), from = sec.querySelector(".doc-from");
+  const show = (open) => {
+    text.hidden = !open;
+    btn.textContent = `${open ? "Hide" : "Show"} the ${label}`;
+    btn.setAttribute("aria-expanded", String(open));
+  };
+  btn.addEventListener("click", async () => {
+    if (!text.hidden) { show(false); return; }
+    errBox.hidden = true;
+    btn.disabled = true; btn.textContent = "Reading…";
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(`/api/about/${file}`, { cache: "no-store", signal: ctl.signal });
+      let j = null;
+      try { j = await r.json(); } catch { throw new Error(`the multiplexer sent an unreadable answer (HTTP ${r.status})`); }
+      if (!r.ok) throw new Error(j && j.error ? j.error : `HTTP ${r.status}`);
+      if (!j || typeof j.text !== "string" || !j.text.trim()) throw new Error(`the ${label} came back empty`);
+      text.textContent = j.text;          // text, never HTML
+      from.textContent = j.path ? `From ${j.path}` : "";
+      show(true);
+      text.focus();
+    } catch (e) {
+      const why = e.name === "AbortError" ? "the multiplexer didn't answer within 10 s"
+        : e instanceof TypeError ? "can't reach the multiplexer (is it running?)" : e.message;
+      errBox.textContent = `Can't show the ${label}: ${why}`;
+      errBox.hidden = false;
+      show(false);
+    } finally {
+      clearTimeout(timer);
+      btn.disabled = false;
+      if (text.hidden) btn.textContent = `Show the ${label}`;
+    }
+  });
+}
+(async () => {
+  try { document.getElementById("build").innerHTML = buildHtml(await (await fetch("/api/status", { cache: "no-store" })).json()); } catch {}
+})();
+(() => {
+  const bar = document.querySelector(".bottom");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

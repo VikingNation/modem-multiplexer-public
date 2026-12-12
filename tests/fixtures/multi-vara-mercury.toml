@@ -1,0 +1,95 @@
+# modem-mux MULTI-MODEM bench configuration (docs/05, phases 1-3): two stations on one PC, each
+# with VARA and Mercury behind one VarAC.
+#
+#   target\release\modem-mux.exe -c mux.multi.toml
+#
+# Trimode (phase 3): every modem with listen = true (the default) answers calls; the first
+# one to hear a call takes it and the others stop listening until the session is over and
+# relisten_guard_secs have passed. Calls, CQs, beacons and broadcasts go out on the TX modem
+# (tx_modem); the others pause while they are on the air. CQs, beacons and KISS broadcasts
+# heard on any modem reach VarAC. listen = false on a modem keeps it quiet unless it is the
+# TX modem (phase 1 behaviour).
+# Change the TX modem with the buttons on the status page, or (it waits for the end of a
+# session; the choice is saved in mux.multi.tx.json and wins over tx_modem below):
+#   curl -X POST -H "X-Mux: 1" http://127.0.0.1:8088/api/instances/N0CALL/tx/Mercury
+#
+# Ports: VARA keeps the ports it had on the VARA bench. Mercury needs its own: in each Mercury
+# INI set arq_tcp_base_port = the modem's cmd_port and broadcast_tcp_port = its kiss_port
+# (N0CALL: C:\Program Files\MercuryHF, N1CALL: C:\Program Files\MercuryHF-Instance2).
+# Audio: each station's receive bus feeds both its modems, and both play into its transmit strip.
+
+[log]
+dir = "logs"          # traffic logs, one JSONL file per station per run
+traffic = true
+level = "info"
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"   # status page: http://127.0.0.1:8088
+theme = "dark"
+
+# Fix-ups, IDs as in docs/01-mercury-varac-fixups.md. These are the defaults.
+[fixups]
+strip_cmd_keepalive = true              # F1
+strip_data_keepalive = true             # F2
+strip_lone_keepalive_in_message = true  # F2
+keepalive_quiet_secs = 25.0             # F2 (Mercury sends its 0x00 after 30 s)
+hold_disconnect_secs = 120.0            # F3, 0 = off
+drop_idle_data = true                   # F4
+clean_tx_buffer = false                 # F4, untested on Mercury
+dedupe_disconnect = true                # F5
+disconnect_watchdog_secs = 150.0        # F5, 0 = off
+watchdog_send_abort = false             # F5, untested on Mercury
+abort_fallback_secs = 30.0              # F5: close locally if the modem rejects ABORT or no DISCONNECTED follows (VARA takes 13.6 s); 0 = off
+rewrite_bitrate = false                 # F7: Mercury's format is the VARA spec's; true = VARA 4.9 style
+bitrate_level_map = "mercury"           # F7: "mercury" (16/103/15/4/3) or "vara" (1..4)
+bitrate_dedupe = true                   # F7
+bitrate_hold_ms = 250                   # F7
+connect_timeout_secs = 0.0              # F8, 0 = off (Mercury's call_max_s = 300 applies)
+send_unencrypted_link = false           # F10
+modem_silence_warn_secs = 150.0         # F13: warn if Mercury is silent (IAMALIVE every 60 s); 0 = off
+
+[[station]]
+name = "N0CALL"
+listen_cmd_port = 8300      # VarAC: VARA command port (data 8301)
+listen_kiss_port = 8100     # VarAC: VARA KISS port
+tx_modem = "VARA"
+relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before listening again
+
+  [[station.modem]]
+  name = "VARA"
+  type = "vara"
+  cmd_port = 18300          # C:\VARA-4.9.2 (data 18301)
+  kiss_port = 18100
+program = 'C:\VARA-4.9.3-20261130\VARA.exe'
+start_with_mux = true
+
+  [[station.modem]]
+  name = "Mercury"
+  type = "mercury"
+  cmd_port = 18500          # MercuryHF INI: arq_tcp_base_port (data 18501)
+  kiss_port = 18102         # broadcast_tcp_port
+program = 'C:\Program Files\MercuryHF\mercury-ui.exe'
+
+[[station]]
+name = "N1CALL"
+listen_cmd_port = 8400
+listen_kiss_port = 8101
+tx_modem = "VARA"
+relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before listening again
+enabled = true
+
+  [[station.modem]]
+  name = "VARA"
+  type = "vara"
+  cmd_port = 18400          # C:\VARA-4.9.2-Instance2
+  kiss_port = 18101
+program = 'C:\VARA-Instance2\VARA.exe'
+start_with_mux = true
+
+  [[station.modem]]
+  name = "Mercury"
+  type = "mercury"
+  cmd_port = 18600          # MercuryHF-Instance2 INI: arq_tcp_base_port
+  kiss_port = 18103
+program = 'C:\Program Files\MercuryHF-Instance2\mercury-ui.exe'

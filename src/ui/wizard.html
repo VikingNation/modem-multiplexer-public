@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup wizard · Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
+  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
+  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
+  --accent: #2a62c4; --accent-bg: #e3ecfb;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+    --accent: #7aa5f0; --accent-bg: #1b2a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+  --accent: #7aa5f0; --accent-bg: #1b2a45;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
+  --accent: #ff5a4a; --accent-bg: #2a0606;
+}
+:root[data-theme="night"] button.primary, :root[data-theme="night"] .steps span.on { color: #140202; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header a { color: var(--accent); text-decoration: none; }
+header .meta { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
+.spacer { flex: 1; }
+/* Project information, below everything else. */
+.project {
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
+.banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-wrap; }
+.banner.ok { background: var(--ok-bg); color: var(--ok); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.info { background: var(--accent-bg); color: var(--accent); }
+/* `hidden` must win over the display set by a class (e.g. .toolbar's flex). */
+[hidden] { display: none !important; }
+.station { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 20px; }
+.station-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.station-head h2 { margin: 0; font-size: 16px; }
+.station.off > :not(.station-head) { opacity: .5; }
+.station.off { border-style: dashed; }
+.tag.off { background: var(--warn-bg); color: var(--warn); }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; }
+.toolbar .label { font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
+.toolbar .calls { display: flex; gap: 6px; flex-wrap: wrap; }
+.toolbar .call { font-size: 12px; padding: 2px 8px; border-radius: 5px; background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+.toolbar .call.off { background: var(--surface-2); color: var(--text-3); text-decoration: line-through; }
+.toolbar select { width: auto; }
+.toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
+label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
+label.f.wide { grid-column: span 2; }
+label.c { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+input[type=text], input[type=number], select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); width: 100%; }
+input.mono { font-family: var(--mono); font-size: 12px; }
+input:invalid { border-color: var(--warn); }
+.hint { color: var(--text-3); font-size: 12px; margin: 8px 0 0; }
+.modems { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.modem { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); }
+.modem.off { opacity: .7; }
+.modem-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.modem-head b { font-size: 14px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent-bg); color: var(--accent); }
+.tag.new { background: var(--ok-bg); color: var(--ok); }
+.ver { font-size: 12px; color: var(--text-2); margin: -4px 0 10px; }
+.ver b { font-family: var(--mono); font-weight: 600; color: var(--text); }
+.ver .off { color: var(--text-3); }
+.checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
+.prog { display: flex; gap: 6px; }
+button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
+button.small { padding: 2px 8px; font-size: 12px; }
+.test { margin-top: 10px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; }
+.test.ok { background: var(--ok-bg); color: var(--ok); }
+.test.bad { background: var(--warn-bg); color: var(--warn); }
+.test.wait { color: var(--text-3); }
+details { margin-top: 10px; font-size: 12px; color: var(--text-2); }
+details table { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); }
+details td { padding: 1px 12px 1px 0; }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 24px; display: flex; gap: 10px; align-items: center; }
+footer .state { color: var(--text-3); font-size: 13px; }
+footer .state.dirty { color: var(--warn); }
+main { max-width: 900px; }
+.steps { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+.steps span { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--surface-2); color: var(--text-3); }
+.steps span.on { background: var(--accent); color: #fff; }
+.steps span.done { background: var(--accent-bg); color: var(--accent); }
+.step h2 { margin: 0 0 6px; font-size: 16px; }
+.step p.lead { margin: 0 0 14px; color: var(--text-2); }
+.call { font-size: 22px !important; font-family: var(--mono); text-transform: uppercase; max-width: 220px; letter-spacing: .05em; }
+.msg { font-size: 13px; margin-top: 6px; min-height: 1.4em; }
+.msg.bad { color: var(--warn); }
+.msg.good { color: var(--ok); }
+.pick { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); margin-bottom: 12px; }
+.pick.off > :not(.pick-head) { display: none; }
+.pick-head { display: flex; align-items: center; gap: 10px; }
+.pick-head b { font-size: 15px; }
+.pick-head .what { color: var(--text-3); font-size: 12px; }
+.pick .rows { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.nav { display: flex; gap: 10px; margin-top: 18px; align-items: center; }
+table.plan { border-collapse: collapse; width: 100%; font-size: 13px; margin: 6px 0 14px; }
+table.plan th { text-align: left; font-weight: 600; font-size: 12px; color: var(--text-3); padding: 4px 10px 4px 0; border-bottom: 1px solid var(--border); }
+table.plan td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.plan td.num { font-family: var(--mono); }
+.mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+ul.todo { margin: 6px 0 0; padding-left: 20px; }
+ul.todo li { margin-bottom: 6px; }
+.box { border-radius: 8px; padding: 10px 14px; margin: 8px 0; font-size: 13px; }
+.box.warn { background: var(--warn-bg); color: var(--warn); }
+.box.ok { background: var(--ok-bg); color: var(--ok); }
+.box.info { background: var(--accent-bg); color: var(--accent); }
+.bottom .project { border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Setup wizard</h1>
+  <span class="meta" id="path"></span>
+  <span class="spacer"></span>
+  <a href="/about" class="nav-link">About</a>
+  <a href="/config" class="nav-link">Configuration</a>
+  <a href="/" class="nav-link">Status</a>
+</header>
+<main>
+  <div class="steps" id="steps"><span>1 · Callsign</span><span>2 · Modems</span><span>3 · Check</span><span>4 · Done</span></div>
+  <div id="banner"></div>
+
+  <section class="station step" id="step1">
+    <h2>Your callsign</h2>
+    <p class="lead">The wizard sets up one callsign at a time: VarAC for that callsign connects to the mux, and the mux to the modems you pick next.</p>
+    <label class="f">Callsign<input type="text" class="call" id="call" autocomplete="off" spellcheck="false" maxlength="10" placeholder="N0CALL"></label>
+    <div class="msg" id="call-msg"></div>
+    <label class="f" style="margin-top:10px">Save the configuration in this file<span class="prog"><input type="text" class="mono" id="file" autocomplete="off" spellcheck="false" placeholder="mux.toml"><button id="use-current" hidden>Use the current file</button></span></label>
+    <div class="msg" id="file-msg"></div>
+    <p class="hint">A new file is made with this callsign in it; in a file that's there already, the callsign is added (the old file is kept as a backup). A name without a folder goes next to <span class="mono" id="cfg-dir"></span>.</p>
+    <div class="nav"><button class="primary" id="next1">Next</button></div>
+  </section>
+
+  <section class="station step" id="step2" hidden>
+    <h2>Modems for <span id="call2"></span></h2>
+    <p class="lead">Tick the modems to use and pick each one's program. Each callsign needs its own copy of a modem program (its own folder), because the ports are kept in the program's folder.</p>
+    <div id="picks"></div>
+    <p class="hint" id="found-hint">Looking for installed modem programs…</p>
+    <div class="nav"><button id="back2">Back</button><button class="primary" id="next2">Next</button></div>
+  </section>
+
+  <section class="station step" id="step3" hidden>
+    <h2>Check the settings for <span id="call3"></span></h2>
+    <p class="lead">Nothing is changed until you press Apply. Every file is copied first, so you can go back to it.</p>
+    <div id="plan"></div>
+    <div class="nav"><button id="back3">Back</button><button id="recheck">Check again</button><span class="spacer"></span><button class="primary" id="apply">Apply</button></div>
+  </section>
+
+  <section class="station step" id="step4" hidden>
+    <h2>Done</h2>
+    <div id="result"></div>
+    <div class="nav"><a href="/config"><button>Open the configuration</button></a><span class="spacer"></span><button class="primary" id="restart">Restart the multiplexer now</button></div>
+  </section>
+</main>
+<div class="bottom">
+<div class="project" role="contentinfo" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+
+const MODEMS = [
+  { type: "vara", label: "VARA", what: "VARA HF or VARA FM (VARA.exe, VARAFM.exe)", start: false },
+  { type: "mercury", label: "Mercury", what: "Mercury HF modem (mercury-ui.exe or mercury.exe)", start: false },
+  { type: "data2g", label: "Data2G", what: "Data2G (data2g-gui.exe or data2g-web.exe)", start: true },
+];
+let info = { config: "", exists: true, setup: false };
+const state = { call: "", file: "", use: { vara: true, mercury: false, data2g: false }, program: {}, start: {}, replace: false, plan: null };
+for (const m of MODEMS) state.start[m.type] = m.start;
+let found = [];
+
+function banner(cls, text) { $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : ""; }
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "X-Mux": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+function show(n) {
+  for (let i = 1; i <= 4; i++) $(`step${i}`).hidden = i !== n;
+  [...$("steps").children].forEach((s, i) => { s.className = i + 1 === n ? "on" : i + 1 < n ? "done" : ""; });
+  banner("", "");
+  window.scrollTo(0, 0);
+}
+
+// Step 1: the callsign. The same rules as the mux's own check (src/wizard.rs).
+function checkCall(raw) {
+  const c = raw.trim().toUpperCase();
+  if (!c) return { err: "Enter your callsign." };
+  const bad = [...c].find((ch) => !/[A-Z0-9]/.test(ch));
+  if (bad) return { err: `A callsign has only letters and digits (not "${bad}"; leave out /P, -1 and the like).` };
+  if (c.length < 3 || c.length > 7) return { err: "A callsign has 3 to 7 letters and digits." };
+  const i = Math.max(...[...c].map((ch, k) => (/[0-9]/.test(ch) ? k : -1)));
+  if (i < 0) return { err: "A callsign has a digit in it, like the 0 in N0CALL." };
+  const prefix = c.slice(0, i), suffix = c.slice(i + 1);
+  if (!suffix || suffix.length > 4) return { err: "After the call area digit come 1 to 4 letters (N0CALL)." };
+  if (!prefix || prefix.length > 3 || !/[A-Z]/.test(prefix)) return { err: "Before the call area digit comes a prefix of 1 to 3 characters with a letter in it (K, VE, 2E)." };
+  return { call: c };
+}
+function callFeedback() {
+  const v = $("call").value;
+  const r = checkCall(v);
+  const m = $("call-msg");
+  if (!v.trim()) { m.textContent = ""; m.className = "msg"; return r; }
+  m.textContent = r.err || `${r.call} looks right.`;
+  m.className = "msg " + (r.err ? "bad" : "good");
+  return r;
+}
+$("call").addEventListener("input", callFeedback);
+$("call").addEventListener("keydown", (e) => { if (e.key === "Enter") $("next1").click(); });
+function checkFile(v) {
+  const f = v.trim().replace(/^"|"$/g, "");
+  if (!f) return "Enter the name of the file to save the configuration in (for example mux.toml).";
+  if (!/\.toml$/i.test(f)) return "A configuration file's name ends in .toml (for example mux.toml).";
+  return "";
+}
+$("file").addEventListener("input", () => { $("file-msg").textContent = ""; $("file-msg").className = "msg"; });
+$("use-current").addEventListener("click", () => { $("file").value = info.config; $("file-msg").textContent = ""; });
+$("next1").addEventListener("click", () => {
+  const r = callFeedback();
+  if (r.err) { $("call-msg").textContent = r.err; $("call-msg").className = "msg bad"; $("call").focus(); return; }
+  const fe = checkFile($("file").value);
+  if (fe) { $("file-msg").textContent = fe; $("file-msg").className = "msg bad"; $("file").focus(); return; }
+  state.file = $("file").value.trim().replace(/^"|"$/g, "");
+  state.call = r.call;
+  $("call2").textContent = $("call3").textContent = r.call;
+  renderPicks();
+  show(2);
+});
+
+// Step 2: the modems and their programs.
+function renderPicks() {
+  $("picks").innerHTML = MODEMS.map((m) => {
+    const list = found.filter((f) => f.type === m.type);
+    const opts = list.map((f) => `<option value="${esc(f.path)}"${f.path === state.program[m.type] ? " selected" : ""}>${esc(f.path)}${f.used_by ? ` (used by ${esc(f.used_by)})` : ""}</option>`).join("");
+    return `<div class="pick${state.use[m.type] ? "" : " off"}" data-t="${m.type}">
+      <div class="pick-head"><label class="c"><input type="checkbox" data-k="use"${state.use[m.type] ? " checked" : ""}> <b>${m.label}</b></label><span class="what">${esc(m.what)}</span></div>
+      <div class="rows">
+        ${list.length ? `<label class="f">Found on this PC<select data-k="found"><option value="">Pick one…</option>${opts}</select></label>` : `<div class="hint">No ${m.label} program found in the usual places: browse for it.</div>`}
+        <label class="f">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(state.program[m.type] || "")}" placeholder="C:\\…\\${m.type === "vara" ? "VARA.exe" : m.type === "mercury" ? "mercury-ui.exe" : "data2g-gui.exe"}"><button data-k="browse">Browse…</button></span></label>
+        <label class="c"><input type="checkbox" data-k="start"${state.start[m.type] ? " checked" : ""}> Start it with the mux${m.type === "data2g" ? " (recommended: Data2G gets its ports on its command line)" : ""}</label>
+      </div></div>`;
+  }).join("");
+}
+$("picks").addEventListener("change", (e) => {
+  const t = e.target.closest("[data-t]")?.dataset.t, k = e.target.dataset.k;
+  if (!t) return;
+  if (k === "use") { state.use[t] = e.target.checked; renderPicks(); }
+  if (k === "found" && e.target.value) { state.program[t] = e.target.value; renderPicks(); }
+  if (k === "program") state.program[t] = e.target.value.trim();
+  if (k === "start") state.start[t] = e.target.checked;
+});
+$("picks").addEventListener("input", (e) => {
+  const t = e.target.closest("[data-t]")?.dataset.t;
+  if (t && e.target.dataset.k === "program") state.program[t] = e.target.value.trim();
+});
+$("picks").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-k=browse]");
+  if (!b) return;
+  const t = b.closest("[data-t]").dataset.t;
+  b.disabled = true; b.textContent = "Choose in the window…";
+  try {
+    const j = await post("/api/config/browse", { start: state.program[t] || null });
+    if (j.path) { state.program[t] = j.path; renderPicks(); }
+  } catch (err) { banner("warn", err.message); }
+  finally { b.disabled = false; b.textContent = "Browse…"; }
+});
+$("back2").addEventListener("click", () => show(1));
+function request() {
+  return {
+    callsign: state.call,
+    file: state.file,
+    replace: state.replace,
+    modems: MODEMS.filter((m) => state.use[m.type]).map((m) => ({ type: m.type, program: state.program[m.type] || "", start_with_mux: !!state.start[m.type] })),
+  };
+}
+$("next2").addEventListener("click", async () => {
+  const req = request();
+  if (!req.modems.length) { banner("warn", "Tick at least one modem."); return; }
+  const missing = MODEMS.find((m) => state.use[m.type] && !state.program[m.type]);
+  if (missing) { banner("warn", `Pick the ${missing.label} program, or untick ${missing.label}.`); return; }
+  await check();
+});
+
+// Step 3: the plan from the mux.
+async function check() {
+  const b = $("next2");
+  b.disabled = $("recheck").disabled = true;
+  try {
+    state.plan = await post("/api/wizard/plan", request());
+    renderPlan();
+    show(3);
+  } catch (err) {
+    // A bad file name is fixed on step 1.
+    if (/\.toml|file|folder/i.test(err.message) && !/program|is not there/.test(err.message)) {
+      show(1); $("file-msg").textContent = err.message; $("file-msg").className = "msg bad"; return;
+    }
+    banner("warn", err.message);
+  } finally { b.disabled = $("recheck").disabled = false; }
+}
+function changesHtml(m) {
+  if (m.manual) return `<div class="box warn">${esc(m.manual)}</div>`;
+  const made = m.copy_from ? `<br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>, with:` : "";
+  if (m.file && !m.changes.length && m.copy_from) return `<span class="mono">${esc(m.file)}</span><br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>`;
+  if (m.file && !m.changes.length) return `<span class="mono">${esc(m.file)}</span><br>already set: nothing to change`;
+  if (m.file) return `<span class="mono">${esc(m.file)}</span>${made}<br>` + m.changes.map((c) => `${esc(c.key)}: ${c.old == null ? "(not set)" : esc(c.old)} → <b>${esc(c.new)}</b>`).join("<br>");
+  return m.note ? esc(m.note) : "";
+}
+function renderPlan() {
+  const p = state.plan;
+  let h = `<div class="box info">Saved in <span class="mono">${esc(p.file)}</span>: ${p.new_file ? "a new file" : "added to this file (the old one is kept as a backup)"}.</div>`;
+  if (p.exists) {
+    h += `<div class="box warn">${esc(p.callsign)} is in the configuration file already. <label class="c" style="margin-top:6px"><input type="checkbox" id="replace"${state.replace ? " checked" : ""}> Set ${esc(p.callsign)} up again (its settings in the file are replaced; its VarAC ports stay the same)</label></div>`;
+  }
+  h += `<h3 style="font-size:14px;margin:10px 0 0">VarAC</h3>
+    <table class="plan"><tr><th>For</th><th>Command port</th><th>Data port</th><th>KISS port</th></tr>
+    <tr><td>VarAC (${esc(p.callsign)}), as its VARA modem</td><td class="num">${p.varac_cmd_port}</td><td class="num">${p.varac_data_port}</td><td class="num">${p.varac_kiss_port}</td></tr></table>`;
+  h += `<h3 style="font-size:14px;margin:10px 0 0">Modems</h3>
+    <table class="plan"><tr><th>Modem</th><th>Command</th><th>Data</th><th>KISS</th><th>Its settings</th></tr>` +
+    p.modems.map((m) => `<tr><td><b>${esc(m.name)}</b><br><span class="mono">${esc(m.program)}</span>${m.start_with_mux ? "<br>starts with the mux" : ""}${m.args ? `<br>arguments: <span class="mono">${esc(m.args)}</span>` : ""}</td>
+      <td class="num">${m.cmd_port}</td><td class="num">${m.data_port}</td><td class="num">${m.kiss_port}</td><td>${changesHtml(m)}</td></tr>`).join("") + "</table>";
+  h += `<p class="hint">TX modem at start-up: ${esc(p.modems[0].name)} (change it on the status page). ${p.modems.length > 1 ? "All the modems listen for calls (Trimode)." : ""}</p>`;
+  $("plan").innerHTML = h;
+  $("replace")?.addEventListener("change", (e) => { state.replace = e.target.checked; updateApply(); });
+  updateApply();
+}
+function updateApply() {
+  const p = state.plan;
+  $("apply").disabled = !p || (p.exists && !state.replace);
+}
+$("back3").addEventListener("click", () => { renderPicks(); show(2); });
+$("recheck").addEventListener("click", check);
+
+// Apply, then step 4.
+$("apply").addEventListener("click", async () => {
+  const b = $("apply");
+  b.disabled = true; b.textContent = "Applying…";
+  try {
+    const done = await post("/api/wizard/apply", request());
+    renderResult(done);
+    show(4);
+  } catch (err) {
+    banner("warn", `Nothing was changed: ${err.message}`);
+  } finally { b.textContent = "Apply"; updateApply(); }
+});
+function renderResult(d) {
+  const p = d.plan;
+  let h = `<div class="box ok">${esc(p.callsign)} is saved in <span class="mono">${esc(p.file)}</span>${p.new_file ? " (a new file)" : ""}${d.backup ? ` (the old file is kept as <span class="mono">${esc(d.backup)}</span>)` : ""}.</div>`;
+  for (const f of d.files) {
+    h += f.error
+      ? `<div class="box warn">${esc(f.modem)}: ${esc(f.file)} could not be changed: ${esc(f.error)}</div>`
+      : `<div class="box ok">${esc(f.modem)}: ports written to <span class="mono">${esc(f.file)}</span> ${f.backup ? `(old file kept as <span class="mono">${esc(f.backup)}</span>)` : "(a new file)"}.</div>`;
+  }
+  const todo = [`In VarAC for ${esc(p.callsign)}, set the VARA modem's TCP command port to <b>${p.varac_cmd_port}</b> and its KISS port to <b>${p.varac_kiss_port}</b> (VarAC's VARA ports are the mux's).`];
+  for (const m of p.modems) {
+    if (m.manual) todo.push(`${esc(m.name)}: ${esc(m.manual)}`);
+    else if (m.note) todo.push(`${esc(m.name)}: ${esc(m.note)}`);
+    const failed = d.files.find((f) => f.modem === m.name && f.error);
+    if (failed) todo.push(`${esc(m.name)}: set its ports by hand: command ${m.cmd_port}, KISS ${m.kiss_port}.`);
+  }
+  const other = !sameFile(p.file, info.config);
+  todo.push(`Restart the multiplexer to start using the new settings (the button below)${other ? `: it restarts from <span class="mono">${esc(p.file)}</span>` : ""}. Modems already running keep their old ports until you close and start them again.`);
+  if (other) todo.push(`From now on, start the multiplexer with this file: <span class="mono">modem-mux.exe -c "${esc(p.file)}"</span>`);
+  h += `<h3 style="font-size:14px;margin:14px 0 0">Still to do</h3><ul class="todo">${todo.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  $("result").innerHTML = h;
+}
+$("restart").addEventListener("click", async () => {
+  const b = $("restart");
+  b.disabled = true; b.textContent = "Restarting…";
+  let before = null;
+  try { before = (await (await fetch("/api/status", { cache: "no-store" })).json()).started; } catch {}
+  try { await post("/api/restart", { config: state.plan.file }); }
+  catch (err) { banner("warn", err.message); b.disabled = false; b.textContent = "Restart the multiplexer now"; return; }
+  banner("info", "Restarting the multiplexer… the status page opens when it is back.");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    await sleep(700);
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (r.ok && (await r.json()).started !== before) { location.href = "/"; return; }
+    } catch {}
+  }
+  banner("warn", "The multiplexer hasn't come back after 30 s. Check its console window for an error.");
+  b.disabled = false; b.textContent = "Restart the multiplexer now";
+});
+
+const sameFile = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === String(b).replace(/\//g, "\\").toLowerCase();
+
+// Start: the build line, the running mux's file and the programs on this PC.
+(async () => {
+  try {
+    info = await (await fetch("/api/wizard/info", { cache: "no-store" })).json();
+    $("path").textContent = info.config;
+    $("cfg-dir").textContent = info.config.replace(/[\\/][^\\/]*$/, "");
+    $("file").placeholder = info.config;
+    $("use-current").hidden = false;
+    $("use-current").textContent = info.exists ? "Use the current file" : "Use " + info.config.replace(/^.*[\\/]/, "");
+    if (info.setup) {
+      document.querySelectorAll(".nav-link").forEach((a) => { a.hidden = true; });
+      banner("info", `Welcome. There is no configuration file yet (${info.config}), so the multiplexer started this wizard. Set up your callsign and modems, then restart it from the last step.`);
+    }
+  } catch {}
+  try {
+    const s = await (await fetch("/api/status", { cache: "no-store" })).json();
+    $("build").innerHTML = buildHtml(s);
+  } catch {}
+  try {
+    found = (await post("/api/wizard/find", {})).programs || [];
+    $("found-hint").textContent = `Found ${found.length} modem program${found.length === 1 ? "" : "s"} in C:\\, Program Files and your Programs folder. Programs another callsign uses are marked.`;
+  } catch (err) {
+    $("found-hint").textContent = `Couldn't look for modem programs (${err.message}): browse for them.`;
+  }
+  if (!$("step2").hidden) renderPicks();
+})();
+$("call").focus();
+(() => {
+  const bar = document.querySelector(".bottom");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

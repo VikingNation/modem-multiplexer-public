@@ -1,0 +1,1 @@
+X6 TEST 2026-12-05 N0CALL: a 150 character broadcast sent through the mux on mux.toml. There should be no too-long warning. ABCDEFGHIJKLMNOPQRSTUV END
