@@ -132,6 +132,16 @@ whether or when a frame was sent.
 
 Others: frame and error counters, BER.
 
+**Not in `CONTROL_PORT.md`, found in the source** (`control_port.hh`, `kiss_tnc.cc`):
+
+- `get_status` also returns **`tx_queue`**: the number of frames waiting to be sent. That is
+  the nearest thing to VARA's `BUFFER` (frames, not bytes).
+- Further commands: `send_probe`, `reconnect_audio`, `subscribe` / `unsubscribe` (streams
+  for the terminal UI, such as settings and logs; `rx_frame` and `config_changed` events
+  don't need them), **`get_ui_state`** (which includes **`version`**, the build's version
+  string), `set_ui_settings`, `list_audio_devices`, `alc_tune`, `reset_stats` and `restart`.
+  Being undocumented, these may change between versions.
+
 ### 4.3 Events (sent unasked to every control client)
 
 | Event | When | Fields |
@@ -139,7 +149,7 @@ Others: frame and error counters, BER.
 | `config_changed` | any setting changes | |
 | `rx_frame` | a frame was decoded, just before it goes to the KISS clients | `seq`, `time`, `snr`, `ber_pct`, `level_db`, `size`, `reassembled`, `modem` (`ofdm`/`robust`/`mfsk`), `mode` (e.g. `QPSK 1/2 N`, `RDM-600`), and the mode's details |
 
-There is no event for TX start/end or PTT: the mux would poll `get_status` for those.
+There is no event for TX start/end, PTT or the TX queue: the mux would poll `get_status` for those.
 
 ## 5. Command line (for starting it from the mux)
 
@@ -208,8 +218,9 @@ To be worked out in steps 2 and 5; recorded here while the source is fresh:
    command port, or control-port commands)?
 2. Would MODEM73 accept KISS command `0x01` as data (VarAC's choice), or should the mux
    rewrite it?
-3. Can a KISS client be told when a queued frame has been sent (a control-port event for
-   TX start/end, or a queue length)?
+3. Could the control port send an event when a frame starts and ends transmitting (PTT),
+   so the mux doesn't have to poll `get_status` for `ptt_on` and `tx_queue`? Can the
+   undocumented `tx_queue` field and `get_ui_state`'s `version` be relied on?
 4. Is the Windows port expected to keep parity with upstream, and is it suitable for
    on-air testing, or should Windows users use WSL?
 5. Can two instances run on one PC with separate `--config` files, ports and sound devices
