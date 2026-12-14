@@ -477,21 +477,25 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
         .modems
         .iter()
         .zip(start)
-        .map(|(m, start_with_mux)| ModemForm {
-            orig_name: old.and_then(|s| s.modems.iter().find(|o| o.name == m.name)).map(|o| o.name.clone()),
-            name: m.name.clone(),
-            kind: m.kind,
-            enabled: true,
-            listen: true,
-            host: "127.0.0.1".into(),
-            cmd_port: m.cmd_port,
-            data_port: None,
-            kiss_port: Some(m.kiss_port),
-            program: Some(m.program.clone()),
-            args: m.args.clone(),
-            start_with_mux,
-            fixups: None,
-            own_fixups: false,
+        .map(|(m, start_with_mux)| {
+            let prev = old.and_then(|s| s.modems.iter().find(|o| o.name == m.name));
+            ModemForm {
+                orig_name: prev.map(|o| o.name.clone()),
+                name: m.name.clone(),
+                kind: m.kind,
+                enabled: true,
+                listen: true,
+                host: "127.0.0.1".into(),
+                cmd_port: m.cmd_port,
+                data_port: None,
+                kiss_port: Some(m.kiss_port),
+                program: Some(m.program.clone()),
+                args: m.args.clone(),
+                start_with_mux,
+                clear_sound_devices: prev.is_some_and(|o| o.clear_sound_devices),
+                fixups: None,
+                own_fixups: false,
+            }
         })
         .collect();
     let station = StationForm {

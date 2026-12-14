@@ -54,6 +54,9 @@ pub struct ModemForm {
     #[serde(default)]
     pub args: String,
     pub start_with_mux: bool,
+    /// Data2G: clear its sound devices before starting it (see `ModemCfg::clear_sound_devices`).
+    #[serde(default)]
+    pub clear_sound_devices: bool,
     /// Shown only: the fix-ups this modem runs with, and whether it has its own table.
     #[serde(default, skip_deserializing)]
     pub fixups: Option<Fixups>,
@@ -105,6 +108,7 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
                         program: m.program.clone(),
                         args: m.args.clone(),
                         start_with_mux: m.start_with_mux,
+                        clear_sound_devices: m.clear_sound_devices,
                         fixups: Some(m.fixups.clone().unwrap_or_else(|| st_fx.clone())),
                         own_fixups: m.fixups.is_some(),
                     })
@@ -236,6 +240,7 @@ fn edit_modems(st: &mut Table, sf: &StationForm, fallback: &(String, String)) ->
         set(&mut t, "program", program.map(Into::into), false);
         set(&mut t, "args", Some(mf.args.as_str().into()), mf.args.is_empty());
         set(&mut t, "start_with_mux", Some(mf.start_with_mux.into()), !mf.start_with_mux);
+        set(&mut t, "clear_sound_devices", Some(mf.clear_sound_devices.into()), !mf.clear_sound_devices);
         if is_new {
             t.decor_mut().set_prefix(format!("\n{head_indent}"));
             let keys: Vec<String> = t.iter().map(|(k, _)| k.to_string()).collect();
@@ -627,6 +632,20 @@ mod tests {
     }
 
     #[test]
+    fn clear_sound_devices_written_only_when_on() {
+        let mut f = form(MULTI);
+        assert!(f.iter().flat_map(|s| &s.modems).all(|m| !m.clear_sound_devices), "off by default");
+        f[0].modems[1].clear_sound_devices = true;
+        let out = edit(MULTI, &f).unwrap().replace("\r\n", "\n");
+        assert!(out.contains("\n  clear_sound_devices = true\n"), "{out}");
+        let mut f = form(&out);
+        assert!(f[0].modems[1].clear_sound_devices);
+        f[0].modems[1].clear_sound_devices = false;
+        let back = edit(&out, &f).unwrap().replace("\r\n", "\n");
+        assert!(back.contains("\n  clear_sound_devices = false\n"), "a key in the file is kept, set off: {back}");
+    }
+
+    #[test]
     fn add_remove_reorder_modems() {
         let mut f = form(MULTI);
         // N0CALL: Mercury first, VARA removed... and a Data2G added.
@@ -645,6 +664,7 @@ mod tests {
             program: Some(r"C:\Data2G\data2g-gui.exe".into()),
             args: String::new(),
             start_with_mux: false,
+            clear_sound_devices: false,
             fixups: None,
             own_fixups: false,
         });

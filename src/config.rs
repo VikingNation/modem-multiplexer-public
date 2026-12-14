@@ -108,6 +108,13 @@ pub struct ModemCfg {
     pub args: String,
     #[serde(default)]
     pub start_with_mux: bool,
+    /// Data2G only: before the mux starts the program, take `input_device` and
+    /// `output_device` out of the Data2G config file named by `--config` in `args`, so
+    /// Data2G starts with no sound devices and they are picked by hand. A workaround for
+    /// Data2G hanging at start-up on a sound device that misbehaves (seen with VB-Audio
+    /// loopback cables). Default false: the sound devices are left alone.
+    #[serde(default)]
+    pub clear_sound_devices: bool,
     /// This modem's fix-ups (whole table); default: the station's.
     pub fixups: Option<Fixups>,
 }
@@ -496,6 +503,7 @@ impl Config {
                 program: None,
                 args: String::new(),
                 start_with_mux: false,
+                clear_sound_devices: false,
                 fixups: None,
             };
             out.push(Station {
@@ -552,6 +560,15 @@ mod tests {
         assert_eq!(st[0].modems.len(), 1, "Mercury and Data2G are there but off");
         assert_eq!(st[0].modems[0].0.kind, ModemType::Vara);
         assert_eq!(cfg.stations[0].modems.len(), 3);
+    }
+
+    #[test]
+    fn data2g_sound_devices_kept_by_default() {
+        let base = "[[station]]\nname='A'\nlisten_cmd_port=8300\n[[station.modem]]\nname='D'\ntype='data2g'\ncmd_port=18500\n";
+        let cfg: Config = toml::from_str(base).unwrap();
+        assert!(!cfg.stations[0].modems[0].clear_sound_devices);
+        let cfg: Config = toml::from_str(&format!("{base}clear_sound_devices=true\n")).unwrap();
+        assert!(cfg.stations[0].modems[0].clear_sound_devices);
     }
 
     #[test]
