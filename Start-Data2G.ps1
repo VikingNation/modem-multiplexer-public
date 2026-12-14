@@ -9,9 +9,11 @@
 
       1. Skips it if something already answers on its command port, or a Data2G is already
          running with its settings file.
-      2. Takes input_device and output_device out of its settings file (unless -KeepAudio):
-         Data2G hangs if a saved sound device misbehaves, so it starts with none and you pick
-         them in its window. The mux does the same before it starts Data2G.
+      2. If the modem has clear_sound_devices = true in the configuration (or -ClearAudio is
+         given), takes input_device and output_device out of its settings file: Data2G can
+         hang if a saved sound device misbehaves (seen with VB-Audio loopback), so it starts
+         with none and you pick them in its window. The mux does the same before it starts
+         Data2G. By default the sound devices are left alone.
       3. Starts it with the program and arguments from the configuration: the wizard writes
          --config "<data2g-CALL-modem-mux.conf>" --command-port N --kiss-port N. A modem with
          no arguments gets them made up the same way (settings file beside Data2G's
@@ -29,8 +31,11 @@
 .PARAMETER Station
     Only these callsigns (the [[station]] names). Default: every station with a Data2G.
 
+.PARAMETER ClearAudio
+    Take the sound device lines out of every settings file, whatever clear_sound_devices says.
+
 .PARAMETER KeepAudio
-    Leave the sound device lines in the settings files.
+    Leave the sound device lines in every settings file, whatever clear_sound_devices says.
 
 .PARAMETER DelaySeconds
     Pause between starting two Data2Gs. Default 3.
@@ -45,11 +50,13 @@
 param(
     [string] $Config,
     [string[]] $Station,
+    [switch] $ClearAudio,
     [switch] $KeepAudio,
     [int] $DelaySeconds = 3
 )
 
 $ErrorActionPreference = 'Stop'
+if ($ClearAudio -and $KeepAudio) { throw 'Give -ClearAudio or -KeepAudio, not both.' }
 $here = $PSScriptRoot
 
 # --- A small reader for the parts of the mux configuration needed here. ---
@@ -75,7 +82,7 @@ function Get-Data2GModems([string] $file) {
         if ($t -match '^\[\[\s*station\.modem\s*\]\]') {
             $section = 'modem'
             $m = [ordered]@{ station = $stationName; name = ''; type = ''; host = '127.0.0.1'; enabled = 'true'
-                             cmd_port = ''; kiss_port = ''; program = ''; args = '' }
+                             cmd_port = ''; kiss_port = ''; program = ''; args = ''; clear_sound_devices = 'false' }
             $modems += $m
             continue
         }
@@ -178,7 +185,8 @@ foreach ($m in $modems) {
     if (-not (Test-Path -LiteralPath $conf)) {
         Write-Warning "${who}: $conf is not there: Data2G starts with its own defaults and these ports. Run the mux's setup wizard to make it."
     }
-    $todo += [pscustomobject]@{ Who = $who; Exe = $exe; Dir = $dir; Args = $argLine; Conf = $conf; Port = $m.cmd_port }
+    $clear = if ($ClearAudio) { $true } elseif ($KeepAudio) { $false } else { $m.clear_sound_devices -eq 'true' }
+    $todo += [pscustomobject]@{ Who = $who; Exe = $exe; Dir = $dir; Args = $argLine; Conf = $conf; Port = $m.cmd_port; Clear = $clear }
 }
 if (-not $todo) { Write-Host 'Nothing to start.'; exit 1 }
 
@@ -200,7 +208,7 @@ if ((Get-Service Audiosrv).Status -ne 'Running') {
 
 $first = $true
 foreach ($t in $todo) {
-    if (-not $KeepAudio -and (Test-Path -LiteralPath $t.Conf) -and $PSCmdlet.ShouldProcess($t.Conf, 'Take out input_device and output_device')) {
+    if ($t.Clear -and (Test-Path -LiteralPath $t.Conf) -and $PSCmdlet.ShouldProcess($t.Conf, 'Take out input_device and output_device')) {
         if (Remove-AudioDevices $t.Conf) { Write-Host "$($t.Who): sound devices taken out of $($t.Conf)." }
     }
     if (-not $first -and $DelaySeconds -gt 0) { Start-Sleep -Seconds $DelaySeconds }
@@ -225,4 +233,4 @@ if (-not $WhatIfPreference) {
         else { Write-Host "$($t.Who): up on port $($t.Port)." -ForegroundColor Green }
     }
 }
-if (-not $KeepAudio) { Write-Host 'Now pick the sound devices in each Data2G window.' }
+if ($todo | Where-Object Clear) { Write-Host 'Now pick the sound devices in each Data2G window whose devices were taken out.' }

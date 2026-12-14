@@ -43,6 +43,7 @@ pub struct Program {
     pub path: String,
     pub args: String,
     pub start_with_mux: bool,
+    clear_sound_devices: bool,
     host: String,
     cmd_port: u16,
     kind: ModemType,
@@ -449,6 +450,7 @@ impl Launcher {
                         path: path.to_string(),
                         args: m.args.clone(),
                         start_with_mux: m.start_with_mux,
+                        clear_sound_devices: m.clear_sound_devices,
                         host: m.host.clone(),
                         cmd_port: m.cmd_port,
                         kind: m.kind,
@@ -556,9 +558,9 @@ impl Launcher {
         if answers(&p.host, p.cmd_port).await {
             return refuse(&p, format!("something already answers on its command port {}", p.cmd_port));
         }
-        if p.kind == ModemType::Data2g {
-            // For now: Data2G hangs if a saved sound device misbehaves, so it starts with none
-            // and the devices are picked by hand once it is up.
+        if p.kind == ModemType::Data2g && p.clear_sound_devices {
+            // Opt-in (`clear_sound_devices`): Data2G can hang if a saved sound device
+            // misbehaves, so it starts with none and the devices are picked by hand once it is up.
             if let Some(file) = config_arg(&p.args) {
                 match strip_audio_devices(Path::new(&file)) {
                     Ok(true) => self.hub.push(station, Level::Info, format!("{modem}: sound devices taken out of {file}; pick them in {modem}")),
@@ -675,6 +677,7 @@ mod tests {
             program: program.map(Into::into),
             args: args.into(),
             start_with_mux: true,
+            clear_sound_devices: false,
             fixups: None,
         };
         Station {

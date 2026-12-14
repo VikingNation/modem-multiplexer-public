@@ -6,7 +6,7 @@ The Modem Multiplexer lets **VarAC use several HF and FM modems at once on one r
 - lets whichever modem hears a call answer it,
 - sends your own calls, CQs and broadcasts on the modem you pick.
 
-**The mux changes the modems' own settings files.** Its setup wizard writes the ports into each modem's settings file (`VARA.ini` or `VARAFM.ini`, `mercury.ini`) and makes a Data2G settings file for each callsign, in `C:\Users\<you>\AppData\Local\Data2G`. Each time it starts Data2G, the mux also takes the sound devices out of that file (section 4.2). It backs up every file before the wizard changes it. Section 8 lists every file the mux writes and where it is.
+**The mux changes the modems' own settings files.** Its setup wizard writes the ports into each modem's settings file (`VARA.ini` or `VARAFM.ini`, `mercury.ini`) and makes a Data2G settings file for each callsign, in `C:\Users\<you>\AppData\Local\Data2G`. If you turn on `clear_sound_devices` for a Data2G, the mux also takes the sound devices out of that file each time it starts Data2G (section 4.2); by default it leaves them alone. It backs up every file before the wizard changes it. Section 8 lists every file the mux writes and where it is.
 
 ```
             VarAC  (talks to the mux as if it were VARA)
@@ -171,7 +171,7 @@ Each callsign has its own VarAC with its own ports, if you run more than one.
   - **Output:** the radio's transmit audio.
 
   Windows shares the device between them. Only one modem transmits at a time.
-- **Data2G's sound devices: pick them each time it starts.** Data2G hangs if a sound device saved in its settings misbehaves. So for now the mux, and `Start-Data2G.bat`, take `input_device` and `output_device` out of the callsign's Data2G settings file just before starting Data2G. Pick the devices in the Data2G window once it is up. They are taken out again at the next start.
+- **Data2G's sound devices: optionally cleared at each start.** Data2G can hang at start-up if a sound device saved in its settings misbehaves (seen with VB-Audio loopback cables). If that happens to you, set `clear_sound_devices = true` on the Data2G modem (or tick **Clear sound devices before start** on the settings page): the mux, and `Start-Data2G.bat`, then take `input_device` and `output_device` out of the callsign's Data2G settings file just before starting Data2G, and you pick the devices in the Data2G window once it is up. **By default this is off** and Data2G keeps the devices you picked.
 - **Ports:** the wizard sets them. To change them later, use the configuration page (section 7) and the modem's own settings, and keep the two the same.
 
 ### 4.3 How the modems share the radio
@@ -205,17 +205,17 @@ Things that are fine to do while it runs:
 `Start-Data2G.bat` and `Start-Data2G.ps1`, in the mux's folder, start Data2G for each callsign in a configuration file the way the mux does. Use them when Data2G isn't marked "Start with the mux", or to start it again after it was closed.
 
 - **`Start-Data2G.bat`:** double-click it and it asks which configuration file to use. It lists the files in its folder that have a Data2G: type a number or a file name, or press Enter for `mux.toml`. From a command prompt: `Start-Data2G.bat mux-n0call.toml` starts every callsign's Data2G in that file, and `Start-Data2G.bat mux.toml N1CALL` starts one callsign's only.
-- **`Start-Data2G.ps1`:** the same from PowerShell: `.\Start-Data2G.ps1 -Config mux.toml -Station N1CALL`. `-WhatIf` shows what it would do without doing it. `-KeepAudio` leaves the sound devices in the settings files.
+- **`Start-Data2G.ps1`:** the same from PowerShell: `.\Start-Data2G.ps1 -Config mux.toml -Station N1CALL`. `-WhatIf` shows what it would do without doing it. Each Data2G's sound devices are taken out only if it has `clear_sound_devices = true`; `-ClearAudio` takes them out of every file anyway, and `-KeepAudio` leaves them in every file.
 
 For each Data2G it:
 
 1. Skips it if something already answers on its command port (it is running). If a Data2G with the same settings file is running but its port doesn't answer, it is hung: end it in Task Manager and run the script again.
 2. Checks the Windows Audio service and starts it if it is stopped (it asks for administrator rights). A Data2G started without the sound system hangs.
-3. Takes the sound devices out of the callsign's settings file (section 4.2).
+3. If the modem has `clear_sound_devices = true`, takes the sound devices out of the callsign's settings file (section 4.2).
 4. Starts Data2G with the program and arguments from the configuration file: `--config "<data2g-<callsign>-modem-mux.conf>" --command-port … --kiss-port …`.
 5. Waits up to 20 s and says whether each one answers on its port.
 
-Then pick the sound devices in each Data2G window.
+If the sound devices were taken out, pick them in each Data2G window.
 
 To stop, press **Shut down** at the top of the status page. It asks first. Tick **Also close the modem programs** to close every modem in the configuration as well, whether the mux started it or not. Each modem is asked to close, as its close button would, so it saves its settings. One still open after 15 s is closed by force. Leave the box unticked and the modems keep running for the next time the mux starts.
 
@@ -311,7 +311,7 @@ The modems' own settings files, which the mux changes (section 3):
 |---|---|---|
 | `VARA.ini` (`VARAFM.ini` for VARA FM) | Next to `VARA.exe` (`VARAFM.exe`) | The wizard sets `TCP Command Port` and `KISS Port` |
 | `mercury.ini` | Next to the Mercury program | The wizard sets `arq_tcp_base_port` and `broadcast_tcp_port`, and `ui_port` if another Mercury copy uses the same one |
-| `data2g-<callsign>-modem-mux.conf` | `C:\Users\<you>\AppData\Local\Data2G` (`%LOCALAPPDATA%\Data2G`), or next to a portable Data2G | The wizard makes it from Data2G's `data2g.conf` and sets `command_port`, `kiss_port` and `mycall`. Each time the mux or `Start-Data2G.bat` starts Data2G, `input_device` and `output_device` are taken out (section 4.2) |
+| `data2g-<callsign>-modem-mux.conf` | `C:\Users\<you>\AppData\Local\Data2G` (`%LOCALAPPDATA%\Data2G`), or next to a portable Data2G | The wizard makes it from Data2G's `data2g.conf` and sets `command_port`, `kiss_port` and `mycall`. With `clear_sound_devices = true`, `input_device` and `output_device` are taken out each time the mux or `Start-Data2G.bat` starts Data2G (section 4.2) |
 | `<file>.<time>.bak` (for example `VARA.ini.20261211-053342.bak`) | Next to the file | The file as it was before the wizard changed it. The time is UTC |
 
 Data2G's usual `data2g.conf` is never changed.
@@ -338,14 +338,14 @@ To report a problem, see section 11.
 
 The Modem Multiplexer is beta software. These are known, and either can't be fixed in the mux or are still to do:
 
-- **Starting the modems from the mux needs more work.** "Start with the mux" and the status page's **Start** button start the modem programs, but before starting Mercury the mux doesn't clear the sound devices saved in `mercury.ini`, as `Start-Mercury.bat` does: the file is in Program Files, which the mux can't change without administrator rights. On the test bench, Mercury started with its devices still saved **crashed Windows Audio**, and every modem lost its sound. Until this is fixed, **start Mercury with `Start-Mercury.bat`**, and don't tick "Start with the mux" for Mercury. Data2G can be started by the mux (it takes Data2G's devices out first), as long as Windows Audio is running. If it happens: close the modems, run `net start audiosrv` in an administrator prompt, restart Voicemeeter's audio engine if you use it, and start the modems again with the launchers.
+- **Starting the modems from the mux needs more work.** "Start with the mux" and the status page's **Start** button start the modem programs, but before starting Mercury the mux doesn't clear the sound devices saved in `mercury.ini`, as `Start-Mercury.bat` does: the file is in Program Files, which the mux can't change without administrator rights. On the test bench, Mercury started with its devices still saved **crashed Windows Audio**, and every modem lost its sound. Until this is fixed, **start Mercury with `Start-Mercury.bat`**, and don't tick "Start with the mux" for Mercury. Data2G can be started by the mux as long as Windows Audio is running (set `clear_sound_devices = true` if it hangs on a saved device). If it happens: close the modems, run `net start audiosrv` in an administrator prompt, restart Voicemeeter's audio engine if you use it, and start the modems again with the launchers.
 - **Data2G's signal reports jump.** Data2G doesn't send VARA's `SN` (signal-to-noise) line, which VarAC builds its reports from. The mux gives VarAC one from Data2G's own measurement of each burst it hears, so CQs show an SNR, QSOs carry `<R+nn>` reports and pings are answered. But Data2G's numbers depend on the kind of burst, not on how strong the signal is: on a test bench, call and disconnect bursts read about 40-50 dB and data bursts about 5-18 dB, and lowering the signal by 20 dB changed neither. So a report can be +48 on one QSO and +13 on the next, and says little about the path. The numbers are Data2G's own; the mux doesn't change them.
 - **VarAC sees Mercury and Data2G as VARA HF v4.9.3.** VarAC only accepts VARA's own version answer: with Data2G's it logs "Failed to read VARA version" at every start, and it ignores Mercury's. So when VarAC asks the version and Mercury or Data2G answers, the mux tells VarAC `VERSION VARA HF v4.9.3`, a fixed answer that stands for "this modem works with VARA's interface". It doesn't mean VARA is running. VARA's own answer always passes unchanged. Effects:
   - VarAC's log and its version replies to other stations name VARA HF v4.9.3, not Mercury or Data2G;
   - the status page and the mux's log show the modem's real answer;
   - to turn it off, set `version_to_app = ""` under `[fixups]` in the mux's settings file. VarAC then gets the modem's own answer, and its version error comes back with Data2G.
 - **Data2G may send a beacon or broadcast late.** During a QSO, or while it hears another station transmitting, Data2G holds a beacon or broadcast and sends it when the channel is free, up to a minute later. VarAC shows it as sent straight away. VARA and Mercury send at once.
-- **Data2G's sound devices: pick them each time it starts** (section 4.2). The mux, and `Start-Data2G.bat`, take them out of Data2G's settings file first, because Data2G hangs if a saved device misbehaves.
+- **Data2G can hang on a saved sound device** (section 4.2). Set `clear_sound_devices = true` on the Data2G modem to have the mux, and `Start-Data2G.bat`, take the devices out of Data2G's settings file before each start; then pick them in the Data2G window. Off by default.
 - **Data2G hangs if it starts while Windows Audio is down.** See section 9.
 - **Restarting VARA can stop Windows Audio** (seen on the test bench): sound stops for every program. Run `net start audiosrv` in an administrator prompt. Starting the modems with "Start with the mux", rather than restarting them while they run, avoids it.
 - **Elgato's audio software** (for Elgato microphones and capture cards) crashed together with Windows Audio on the test bench. If you have it and sound keeps failing, close it before starting the modems.

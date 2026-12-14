@@ -252,7 +252,7 @@ function newStation() {
     modems: [{ orig_name: null, name: "VARA", type: "vara", enabled: true, listen: true, host: "127.0.0.1",
       cmd_port: Math.ceil((modemTop + 1) / 100) * 100, data_port: null,
       kiss_port: modems.some((m) => m.kiss_port != null) ? max(modems.map((m) => m.kiss_port), 18099) + 1 : null,
-      program: null, args: "", start_with_mux: false }],
+      program: null, args: "", start_with_mux: false, clear_sound_devices: false }],
   };
 }
 
@@ -323,6 +323,7 @@ function modemCard(st, si, m, mi) {
       <label class="c"><input type="checkbox" data-k="enabled" ${m.enabled ? "checked" : ""}> Enabled</label>
       <label class="c"><input type="checkbox" data-k="listen" ${m.listen ? "checked" : ""}> Listen for calls</label>
       <label class="c" title="At mux start-up, start this program unless its command port already answers. It isn't restarted if it exits; the status page has a Start button."><input type="checkbox" data-k="start_with_mux" ${m.start_with_mux ? "checked" : ""}> Start with the mux</label>
+      ${m.type === "data2g" ? `<label class="c" title="Before the mux starts Data2G, take input_device and output_device out of the Data2G config file named by --config, so Data2G starts with no sound devices and you pick them by hand. A workaround for Data2G hanging at start-up on a misbehaving sound device (e.g. VB-Audio loopback). Off by default."><input type="checkbox" data-k="clear_sound_devices" ${m.clear_sound_devices ? "checked" : ""}> Clear sound devices before start</label>` : ""}
       <span class="spacer"></span>
       <button data-act="test">Test connection</button>
     </div>
@@ -478,7 +479,7 @@ async function onClick(e) {
       const used = new Set(list.map((m) => m.name.toLowerCase()));
       let n = 1; while (used.has(`modem ${n}`)) n++;
       list.push({ orig_name: null, name: `Modem ${n}`, type: "vara", enabled: true, listen: true, host: "127.0.0.1",
-        cmd_port: null, data_port: null, kiss_port: null, program: null, args: "", start_with_mux: false });
+        cmd_port: null, data_port: null, kiss_port: null, program: null, args: "", start_with_mux: false, clear_sound_devices: false });
       tests.clear(); render(); return;
     }
     case "up": [list[mi - 1], list[mi]] = [list[mi], list[mi - 1]]; tests.clear(); render(); return;

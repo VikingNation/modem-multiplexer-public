@@ -90,8 +90,11 @@ relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the mo
   enabled = false
   cmd_port = 18500
   kiss_port = 18102
-  # Start it with Start-Data2G.bat, or let the mux start it (the sound devices are taken out of
-  # its settings file first: pick them in the Data2G window).
+  # Start it with Start-Data2G.bat, or let the mux start it.
   # program = 'C:\Program Files\Data2G\data2g-gui.exe'
   # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --command-port 18500 --kiss-port 18102'
   # start_with_mux = true
+  # Take input_device and output_device out of the --config file before each start, so Data2G
+  # starts with no sound devices and you pick them in its window. Only if Data2G hangs at
+  # start-up on a saved device (seen with VB-Audio loopback). Default false: left alone.
+  # clear_sound_devices = true
