@@ -2,7 +2,10 @@
 //! presents them to VarAC as one VARA. Design: docs/01-mercury-varac-fixups.md (Mercury's
 //! fix-ups) and docs/05-multi-modem-plan.md (several modems per station).
 
+mod bandplan;
 mod bitrate;
+mod catalog;
+mod modemsettings;
 mod config;
 mod core;
 mod data2g_modes;
@@ -242,6 +245,10 @@ async fn run(
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
                 info!("Ctrl-C, shutting down");
+                hub.set_closing();
+                hub.push("mux", hub::Level::Warn, "shutting down (Ctrl-C in the console)".into());
+                // long enough for open status pages (they ask every second) to see it
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 break;
             }
             Some(req) = restart_rx.recv() => match req {
@@ -262,6 +269,8 @@ async fn run(
                         }
                     }
                     info!("shut down from the status page");
+                    // long enough for other open status pages to see the mux closing
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
                     tasks.abort_all();
                     while tasks.join_next().await.is_some() {}
                     return Ok(Outcome::Quit);

@@ -227,6 +227,10 @@ select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; b
   .row { grid-template-columns: 64px 1fr; }
   .row .i { display: none; }
 }
+/* After a shutdown: the whole page. */
+.closed { max-width: 560px; margin: 18vh auto 0; padding: 0 24px; text-align: center; color: var(--text-2); }
+.closed h1 { font-size: 40px; color: var(--text); margin: 0 0 8px; letter-spacing: -0.5px; }
+.closed .when { font-family: var(--mono); font-size: 15px; color: var(--text); margin: 0 0 24px; }
 </style>
 </head>
 <body>
@@ -235,6 +239,8 @@ select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; b
   <span class="meta" id="meta"></span>
   <span class="spacer"></span>
   <a href="/config">Configuration</a>
+  <a href="/modems" title="Which modems have been tested with which client programs, and the modem catalog">Modems</a>
+  <a href="/bandplan" title="The Modem Multiplexer frequency plan for testing on 40 m and 20 m">Band plan</a>
   <a href="/about" title="What the Modem Multiplexer is for, and testing experimental modems on the air">About</a>
   <button class="link" id="restart" title="Stop everything and start again from the configuration file. VarAC's links drop for a few seconds; the modem programs keep running.">Restart</button>
   <button class="link" id="shutdown" title="Stop the multiplexer (and, if you choose, the modem programs) and exit.">Shut down</button>
@@ -546,7 +552,33 @@ function setLive(ok, msg) {
   el.lastElementChild.textContent = msg;
 }
 
+// Shutting down: the status said so (Shut down here or on another page, or Ctrl-C in the
+// console). Once the mux is gone, the page becomes "Closed for business", with the time.
+let closingSeen = false, closedShown = false;
+function utcStamp() {
+  const d = new Date(Date.now() + clockSkew * 1000);  // the mux's clock, as last seen
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
+}
+function showClosed() {
+  if (closedShown) return;
+  closedShown = true;
+  clearInterval(pollTimer);
+  const when = utcStamp();
+  document.title = "Closed for business · Modem Multiplexer";
+  document.body.innerHTML = `<div class="closed" role="status">
+    <h1>Closed for business</h1>
+    <p class="when">${esc(when)}</p>
+    <p>The Modem Multiplexer has shut down. Start it again with Start-Mux.bat (or modem-mux.exe):
+      this page comes back by itself when it is running again.</p></div>`;
+  // Watch for the mux to start again, then show the status page.
+  setInterval(async () => {
+    try { if ((await fetch("/api/status", { cache: "no-store" })).ok) location.reload(); } catch {}
+  }, 3000);
+}
+
 async function poll() {
+  if (closedShown) return;
   try {
     const [st, ev] = await Promise.all([
       fetch("/api/status", { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
@@ -555,6 +587,7 @@ async function poll() {
     if (snapshot && st.started !== snapshot.started) { events = []; lastSeq = 0; } // mux restarted
     snapshot = st;
     clockSkew = st.now - Date.now() / 1000;
+    if (st.closing && !closingSeen) { closingSeen = true; sysMsg("The multiplexer is shutting down…", true); }
     if (ev.events.length) {
       events.push(...ev.events);
       lastSeq = ev.events[ev.events.length - 1].seq;
@@ -564,6 +597,7 @@ async function poll() {
     renderCards();
     setLive(true, "live");
   } catch (err) {
+    if (closingSeen) { showClosed(); return; }
     setLive(false, "multiplexer not reachable");
   }
 }
@@ -682,15 +716,16 @@ $("sd-go").addEventListener("click", async () => {
   try { await postJson("/api/shutdown", { close_modems: closeModems }); }
   catch (err) { sysMsg(`Not shut down: ${err.message}`); $("sd-go").disabled = $("sd-cancel").disabled = false; return; }
   $("restart").disabled = $("shutdown").disabled = true;
+  closingSeen = true;
   sysMsg(closeModems ? "Closing the modem programs (up to 15 s), then shutting down…" : "Shutting down…", true);
   const t0 = Date.now();
   while (Date.now() - t0 < 40000) {
     await sleepMs(700);
     try { await fetch("/api/status", { cache: "no-store" }); } catch { break; }  // gone
   }
-  sysMsg("The Modem Multiplexer has shut down. Start it again with modem-mux.exe; you can close this page.", true);
+  showClosed();
 });
-setInterval(poll, 1000);
+const pollTimer = setInterval(poll, 1000);
 // The bottom bar is fixed in view: keep room for it at the end of the page, whatever its
 // height (it wraps on narrow windows).
 (() => {

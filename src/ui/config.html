@@ -102,6 +102,10 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .test.ok { background: var(--ok-bg); color: var(--ok); }
 .test.bad { background: var(--warn-bg); color: var(--warn); }
 .test.wait { color: var(--text-3); }
+.ms { margin-top: 10px; font-size: 12px; color: var(--text-2); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ms .file { font-family: var(--mono); }
+.test table { border-collapse: collapse; margin: 6px 0; }
+.test td, .test th { text-align: left; padding: 2px 12px 2px 0; }
 details { margin-top: 10px; font-size: 12px; color: var(--text-2); }
 details table { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); }
 details td { padding: 1px 12px 1px 0; }
@@ -109,6 +113,16 @@ details td { padding: 1px 12px 1px 0; }
 footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 24px; display: flex; gap: 10px; align-items: center; }
 footer .state { color: var(--text-3); font-size: 13px; }
 footer .state.dirty { color: var(--warn); }
+.compat { font-size: 12px; color: var(--text-2); margin: -4px 0 10px; }
+.compat a { color: var(--accent); text-decoration: none; }
+.compat .ok { color: var(--ok); } .compat .warn { color: var(--warn); } .compat .muted { color: var(--text-3); }
+.scan { margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; background: var(--surface-2); font-size: 13px; }
+.scan table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.scan th, .scan td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.scan th { color: var(--text-2); font-weight: 600; font-size: 12px; }
+.scan td.path { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.scan .note { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.scan .head { display: flex; align-items: center; gap: 10px; }
 </style>
 </head>
 <body>
@@ -117,6 +131,8 @@ footer .state.dirty { color: var(--warn); }
   <span class="meta" id="path"></span>
   <span class="spacer"></span>
   <a href="/wizard">Setup wizard</a>
+  <a href="/modems" title="Which modems have been tested with which client programs, and the modem catalog">Modems</a>
+  <a href="/bandplan" title="The Modem Multiplexer frequency plan for testing on 40 m and 20 m">Band plan</a>
   <a href="/about">About</a>
   <a href="/">← Status</a>
 </header>
@@ -167,6 +183,90 @@ let stations = [];
 let running = new Map();  // "station/modem" -> { connected, version }, from the running mux
 let saved = "";          // JSON of the form as loaded or last saved
 const tests = new Map(); // "s/m" -> { cls, text }
+const msets = new Map(); // "s/m" -> { cls, html }: the modem's own settings (Set its ports and callsign)
+const scans = new Map(); // station index -> { state: "wait" | "done" | "error", programs, error, added: Set }
+const catalogOf = new WeakMap(); // modem -> catalog id picked on this page (not saved: the file keeps the driver)
+let cat = null;          // GET /api/catalog: the modem catalog and the validation list (docs/08)
+
+// The catalog modem a modem card is: the one picked on this page, else the one whose program
+// name matches, else (no program yet) the first with the same driver.
+function catalogFor(m, loose = true) {
+  if (!cat) return null;
+  const list = cat.state.modems;
+  const picked = catalogOf.get(m);
+  if (picked) { const e = list.find((x) => x.id === picked); if (e) return e; }
+  const file = (m.program || "").trim().replace(/^"|"$/g, "").split(/[\\/]/).pop().toLowerCase();
+  if (file) {
+    const e = list.find((x) => x.driver === m.type && x.exe.some((n) => n.toLowerCase() === file));
+    if (e || !loose) return e || null;
+  }
+  return loose && m.type !== "generic-vara" && m.type !== "auto" ? list.find((x) => x.driver === m.type) || null : null;
+}
+const STATUS = { validated: "Validated", issues: "Works, with known issues", "not-working": "Doesn't work" };
+function compatLine(e) {
+  const v = cat.state.validation, by = { validated: [], issues: [], "not-working": [] };
+  for (const c of v.clients) {
+    const r = v.results.find((x) => x.modem === e.id && x.client === c.id);
+    if (r && by[r.status]) by[r.status].push(c.name);
+  }
+  const untested = v.clients.length - by.validated.length - by.issues.length - by["not-working"].length;
+  const parts = [];
+  if (by.validated.length) parts.push(`<span class="ok">Validated with ${esc(by.validated.join(", "))}</span>`);
+  if (by.issues.length) parts.push(`<span class="warn">Works, with known issues, with ${esc(by.issues.join(", "))}</span>`);
+  if (by["not-working"].length) parts.push(`<span class="warn">Doesn't work with ${esc(by["not-working"].join(", "))}</span>`);
+  if (untested) parts.push(`<span class="muted">${parts.length ? `not tested with ${untested} other client${untested > 1 ? "s" : ""}` : "Not tested with any client yet"}</span>`);
+  return parts.join(" · ");
+}
+function compatShort(id) {
+  const v = cat.state.validation, rs = v.results.filter((r) => r.modem === id);
+  const ok = rs.filter((r) => r.status === "validated").map((r) => (v.clients.find((c) => c.id === r.client) || {}).name);
+  if (ok.length) return `<span style="color:var(--ok)">Validated with ${esc(ok.join(", "))}</span>`;
+  if (rs.some((r) => r.status === "issues")) return "Works, with known issues";
+  return `<span style="color:var(--text-3)">Not tested</span>`;
+}
+async function loadCatalog() {
+  try { const r = await fetch("/api/catalog", { cache: "no-store" }); if (r.ok) cat = await r.json(); } catch { cat = null; }
+}
+// Every port the configuration, as edited here, gives out.
+function usedPorts() {
+  const u = [];
+  for (const s of stations) {
+    if (s.listen_cmd_port) u.push(Number(s.listen_cmd_port), Number(s.listen_cmd_port) + 1);
+    if (s.listen_kiss_port) u.push(Number(s.listen_kiss_port));
+    for (const m of s.modems) {
+      if (m.cmd_port) u.push(Number(m.cmd_port), m.data_port ? Number(m.data_port) : Number(m.cmd_port) + 1);
+      if (m.kiss_port) u.push(Number(m.kiss_port));
+    }
+  }
+  return u;
+}
+function scanPanel(si) {
+  const sc = scans.get(si);
+  if (!sc) return "";
+  const head = `<div class="head"><b>Modems found on this PC</b><span class="spacer" style="flex:1"></span><button class="small" data-act="scan">Scan again</button><button class="small" data-act="scan-close">Close</button></div>`;
+  if (sc.state === "wait") return `<div class="scan">${head}<p class="hint">Scanning the catalog's search paths…</p></div>`;
+  if (sc.state === "error") return `<div class="scan">${head}<div class="test bad">Can't scan: ${esc(sc.error)}</div></div>`;
+  if (!sc.programs.length) return `<div class="scan">${head}<p class="hint">No modem program from the catalog was found. Check each modem's search paths and program names on the <a href="/modems">Modems page</a>, or use + Add modem and Browse.</p></div>`;
+  const st = stations[si];
+  const rows = sc.programs.map((p, i) => {
+    const mine = st.modems.some((m) => (m.program || "").toLowerCase() === p.path.toLowerCase());
+    const other = p.used_by && !p.used_by.toUpperCase().startsWith(`${(st.orig_name || st.name || "").toUpperCase()} `);
+    const ce = cat && cat.state.modems.find((x) => x.id === p.catalog_id);
+    const sharable = p.type === "data2g" || (ce && ce.shared);
+    const shared = other && !sharable;
+    let note = "";
+    if (shared) note = `Used by ${esc(p.used_by)}: each callsign needs its own copy of the program, in its own folder.`;
+    else if (p.used_by) note = `Used by ${esc(p.used_by)}.`;
+    if (p.type === "data2g") note += `${note ? " " : ""}Data2G needs its own settings file for each callsign (--config): the setup wizard makes it, or fill in Arguments yourself.`;
+    if (other && sharable && p.type !== "data2g") note += `${note ? " " : ""}One ${esc(p.name)} can serve several callsigns, each with its own settings file (for Aether 0.3.0 and later, a radio added in its Setup): after Add, set the card's Settings file to that callsign's file.`;
+    if (p.type === "generic-vara") note += `${note ? " " : ""}The mux talks to it as a VARA-style modem, with no fix-ups.`;
+    const btn = sc.added.has(i) || mine ? `<span style="color:var(--ok)">Added</span>`
+      : `<button class="small" data-act="scan-add" data-i="${i}" ${shared ? "disabled" : ""}>Add</button>`;
+    return `<tr><td><b>${esc(p.name)}</b></td><td class="path">${esc(p.path)}${note ? `<span class="note">${note}</span>` : ""}</td><td>${cat ? compatShort(p.catalog_id) : ""}</td><td>${btn}</td></tr>`;
+  }).join("");
+  return `<div class="scan">${head}<table><thead><tr><th>Modem</th><th>Program found</th><th>Compatibility</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="hint">Add puts a new modem on ${esc(st.name || "this callsign")} with free ports. It doesn't change the modem's own settings: set its ports in the modem to match, or use the "Set its ports" button on its card. Nothing is saved until you press Save. Search paths are set on the <a href="/modems">Modems page</a>.</p></div>`;
+}
 
 function banner(cls, text) {
   $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : "";
@@ -187,7 +287,8 @@ async function load() {
       stations = j.stations;
     }
     saved = JSON.stringify(stations);
-    tests.clear();
+    tests.clear(); msets.clear(); scans.clear();
+    await loadCatalog();
     render();
   } catch (e) {
     banner("warn", `Could not read the configuration: ${e.message}`);
@@ -252,7 +353,7 @@ function newStation() {
     modems: [{ orig_name: null, name: "VARA", type: "vara", enabled: true, listen: true, host: "127.0.0.1",
       cmd_port: Math.ceil((modemTop + 1) / 100) * 100, data_port: null,
       kiss_port: modems.some((m) => m.kiss_port != null) ? max(modems.map((m) => m.kiss_port), 18099) + 1 : null,
-      program: null, args: "", start_with_mux: false, clear_sound_devices: false }],
+      program: null, args: "", start_with_mux: false, clear_sound_devices: false, settings_file: null }],
   };
 }
 
@@ -284,16 +385,30 @@ function render() {
       </div>
       <p class="hint">VarAC connects to the VarAC ports (set them in VarAC as VARA's ports). The TX modem picked on the status page is remembered and wins over the one here.</p>
       <div class="modems">${st.modems.map((m, mi) => modemCard(st, si, m, mi)).join("")}</div>
-      <p><button data-act="add">+ Add modem</button></p>
+      <p><button data-act="add">+ Add modem</button> <button data-act="scan" title="Look for the catalog's modem programs on this PC and add one to this callsign">Scan for modems</button></p>
+      ${scanPanel(si)}
     </section>`;
   }).join("");
   updateFooter();
 }
 
+// The Type menu: the catalog's modems by name (each sets its driver), then the plain drivers.
+function typeOptions(m) {
+  if (!cat) return TYPES.map(([v, l]) => `<option value="${v}"${m.type === v ? " selected" : ""}>${l}</option>`).join("");
+  const sel = catalogFor(m);
+  const opts = cat.state.modems.map((e) => `<option value="cat:${esc(e.id)}"${sel && sel.id === e.id ? " selected" : ""}>${esc(e.name)}</option>`);
+  for (const [v, l] of TYPES) {
+    // A driver no catalog modem has (e.g. hidden on the Modems page), and the two generic ones.
+    if (v === "generic-vara" || v === "auto" || (m.type === v && !sel))
+      opts.push(`<option value="${v}"${!sel && m.type === v ? " selected" : ""}>${v === "generic-vara" || v === "auto" ? l : `${l} (driver)`}</option>`);
+  }
+  return opts.join("");
+}
+
 function modemCard(st, si, m, mi) {
   const last = st.modems.length - 1;
   const t = tests.get(`${si}/${mi}`);
-  const typeOpts = TYPES.map(([v, l]) => `<option value="${v}"${m.type === v ? " selected" : ""}>${l}</option>`).join("");
+  const typeOpts = typeOptions(m);
   const fx = m.fixups && m.type === "mercury"
     ? `<details><summary>Mercury fix-ups (${m.own_fixups ? "this modem's own table" : "from the station or [fixups]"}; edit in the file)</summary><table>${
         Object.entries(m.fixups).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table></details>`
@@ -309,6 +424,7 @@ function modemCard(st, si, m, mi) {
       <button class="small danger" data-act="remove" ${st.modems.length === 1 ? "disabled" : ""}>Remove</button>
     </div>
     <div class="ver" data-ver="${esc(verKey(st, m))}">${verHtml(verKey(st, m))}</div>
+    ${(() => { const e = cat && catalogFor(m, false) || (cat && catalogOf.get(m) && catalogFor(m)); return e ? `<div class="compat">${esc(e.name)}: ${compatLine(e)} · <a href="/modems">Modems page</a></div>` : ""; })()}
     <div class="grid">
       ${field("Name", "name", m.name, { required: true })}
       <label class="f">Type<select data-k="type">${typeOpts}</select></label>
@@ -328,8 +444,65 @@ function modemCard(st, si, m, mi) {
       <button data-act="test">Test connection</button>
     </div>
     ${t ? `<div class="test ${t.cls}">${esc(t.text)}</div>` : ""}
+    ${msRow(st, si, m, mi)}
     ${fx}
   </div>`;
+}
+
+// The catalog modem for a card, if the catalog says where that modem keeps its own settings.
+function settingsEntry(m) {
+  const e = cat && (catalogFor(m, false) || (catalogOf.get(m) && catalogFor(m)));
+  return e && e.settings ? e : null;
+}
+// "Set VARA HF's ports" or "Set Aether's ports and callsign", as the catalog's values have it.
+function msLabel(e) {
+  const call = e.settings.values.some((v) => String(v.value).includes("{call}"));
+  return `Set ${e.name}'s ports${call ? " and callsign" : ""}`;
+}
+function msRow(st, si, m, mi) {
+  const e = settingsEntry(m);
+  if (!e) return "";
+  const r = msets.get(`${si}/${mi}`);
+  const where = e.settings.file === "{config}" ? "the file named with --config in Arguments" : `<span class="file">${esc(e.settings.file)}</span>${/^[A-Za-z]:|^%/.test(e.settings.file) ? "" : " beside the program"}`;
+  const own = (m.settings_file || "").trim();
+  const usual = e.settings.file === "{config}" ? "" : e.settings.file;
+  return `<div class="ms"><span>${esc(e.name)} keeps its own settings in ${own ? `<span class="file">${esc(own)}</span> (this modem's Settings file)` : where}.</span>
+    <button class="small" data-act="ms-check" title="Show what would change in ${esc(e.name)}'s settings file to match the ports (and callsign) here">${esc(msLabel(e))}…</button></div>
+    ${usual ? `<div class="grid">${field("Settings file (only if not the usual one, e.g. Aether's second radio)", "settings_file", m.settings_file, { mono: true, wide: true, placeholder: `${usual} (the usual one)` })}</div>` : ""}
+    ${r ? `<div class="test ${r.cls}">${r.html}</div>` : ""}`;
+}
+function msBody(st, m, e, write) {
+  return { catalog_id: e.id, program: m.program || "", args: m.args || "", call: st.name || "", cmd_port: Number(m.cmd_port),
+    data_port: m.data_port ? Number(m.data_port) : null, kiss_port: m.kiss_port ? Number(m.kiss_port) : null,
+    settings_file: (m.settings_file || "").trim() || null, calls: stations.map((x) => x.name || ""), write };
+}
+// Ports on the command line (--command-port, --kiss-port: older Data2G set-ups) win over the
+// settings file. Once the file has the card's ports, take them out, so the file is the one place
+// for them, as for the other modems. The note to show, if Arguments changed.
+function msArgs(m) {
+  if (!m.args) return "";
+  const was = m.args;
+  m.args = m.args.replace(/\s*--(command|kiss)-port(=|\s+)\d+/g, "").trim();
+  return m.args === was ? "" : " --command-port and --kiss-port were taken out of Arguments, since the file has the ports now: press Save.";
+}
+// Other settings files of the same name nearby (Aether's radios), each with a button to use it.
+function msNearby(j, call) {
+  const others = (j.nearby || []).filter((n) => n.file.toLowerCase() !== (j.file || "").toLowerCase());
+  if (!others.length) return "";
+  const mine = others.filter((n) => (n.call || "").toUpperCase() === call.toUpperCase());
+  const list = (mine.length ? mine : others).map((n) => `<br><button class="small" data-act="ms-use" data-file="${esc(n.file)}">Use this</button> ${esc(n.file)}${n.call ? ` (${esc(n.call)})` : ""}`).join("");
+  return `<br>${mine.length ? `${esc(call)}'s own settings file is here:` : "Other settings files nearby:"}${list}`;
+}
+function msResult(e, j, note = "", call = "") {
+  if (j.error) return { cls: "bad", html: `${esc(j.error)}${msNearby(j, call)}` };
+  const rows = (j.changes || []).map((c) => `<tr><td>${esc(c.key)}</td><td>${esc(c.old ?? "(not set)")}</td><td>→ ${esc(c.new)}</td></tr>`).join("");
+  if (j.written) return { cls: "ok", html: `Written to ${esc(j.file)}${j.backup ? ` (old file kept as ${esc(j.backup)})` : ""}:<table>${rows}</table>Start ${esc(e.name)} again if it was open, and press Save here if you changed the ports.${esc(note)}` };
+  if (!rows) return { cls: "ok", html: `${esc(j.file)} already has these settings.${esc(note)}` };
+  if (j.taken_by) return { cls: "bad", html: `${esc(j.file)} holds ${esc(j.taken_by)}'s settings, another callsign in this configuration, so it isn't changed from here. Set this modem's Settings file to ${esc(call)}'s own file (for Aether, the file of the radio added for ${esc(call)}).${msNearby(j, call)}` };
+  const run = j.running && j.running.length;
+  return { cls: run ? "bad" : "wait", html: `In ${esc(j.file)}:<table><tr><th>Setting</th><th>Now</th><th>New</th></tr>${rows}</table>${run
+    ? `${esc(e.name)} is running (${esc(j.running.join(", "))}). Close it first, since it saves its own settings and would undo these, then <button class="small" data-act="ms-check">Check again</button>`
+    : `<button class="small" data-act="ms-write">Write these to ${esc(e.name)}'s settings</button> A dated copy of the file is kept.`}` };
 }
 
 // Dashboard: the status page's port ([web] listen).
@@ -427,7 +600,7 @@ function locate(el) {
 }
 
 const NUMS = new Set(["listen_cmd_port", "listen_kiss_port", "relisten_guard_secs", "cmd_port", "data_port", "kiss_port"]);
-const OPTIONAL = new Set(["tx_modem", "program"]);
+const OPTIONAL = new Set(["tx_modem", "program", "settings_file"]);
 
 function onInput(e) {
   const el = e.target, k = el.dataset.k;
@@ -435,10 +608,20 @@ function onInput(e) {
   const { si, mi } = locate(el);
   const obj = mi >= 0 ? stations[si].modems[mi] : stations[si];
   let v = el.type === "checkbox" ? el.checked : NUMS.has(k) ? num(el.value) : el.value;
+  if (k === "type") {
+    if (v.startsWith("cat:")) {
+      const e = cat && cat.state.modems.find((x) => x.id === v.slice(4));
+      if (!e) return;
+      catalogOf.set(obj, e.id);
+      v = e.driver;
+    } else catalogOf.delete(obj);
+  }
   if (OPTIONAL.has(k) && v === "") v = null;
   // Renaming the TX modem renames the station's choice with it.
   if (mi >= 0 && k === "name" && stations[si].tx_modem === obj.name) stations[si].tx_modem = v;
   obj[k] = v;
+  // A settings preview no longer matches the ports (Write uses the ones now in the form anyway).
+  if (mi >= 0 && ["cmd_port", "data_port", "kiss_port", "program", "type", "settings_file"].includes(k)) msets.delete(`${si}/${mi}`);
   // Selects and check boxes change the layout; text fields re-render later (re-rendering on
   // their change event would eat a click on a button next to them).
   if (e.type === "change" && (el.tagName === "SELECT" || el.type === "checkbox")) render(); else updateFooter();
@@ -459,7 +642,7 @@ async function onClick(e) {
   switch (b.dataset.act) {
     case "add-station": {
       stations.push(newStation());
-      tests.clear(); render();
+      tests.clear(); msets.clear(); render();
       document.querySelector(`[data-s="${stations.length - 1}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -472,27 +655,80 @@ async function onClick(e) {
       }
       delArmed = null;
       stations.splice(i, 1);
-      tests.clear(); render(); return;
+      tests.clear(); msets.clear(); render(); return;
     }
     case "toggle-station": st.enabled = !st.enabled; render(); return;
     case "add": {
       const used = new Set(list.map((m) => m.name.toLowerCase()));
       let n = 1; while (used.has(`modem ${n}`)) n++;
       list.push({ orig_name: null, name: `Modem ${n}`, type: "vara", enabled: true, listen: true, host: "127.0.0.1",
-        cmd_port: null, data_port: null, kiss_port: null, program: null, args: "", start_with_mux: false, clear_sound_devices: false });
-      tests.clear(); render(); return;
+        cmd_port: null, data_port: null, kiss_port: null, program: null, args: "", start_with_mux: false, clear_sound_devices: false, settings_file: null });
+      tests.clear(); msets.clear(); render(); return;
     }
-    case "up": [list[mi - 1], list[mi]] = [list[mi], list[mi - 1]]; tests.clear(); render(); return;
-    case "down": [list[mi + 1], list[mi]] = [list[mi], list[mi + 1]]; tests.clear(); render(); return;
+    case "scan": {
+      const sc = { state: "wait", programs: [], error: "", added: new Set() };
+      scans.set(si, sc); render();
+      try {
+        if (!cat) await loadCatalog();
+        sc.programs = (await post("/api/config/scan", {})).programs || [];
+        sc.state = "done";
+      } catch (err) { sc.state = "error"; sc.error = err.message; }
+      render(); return;
+    }
+    case "scan-close": scans.delete(si); render(); return;
+    case "scan-add": {
+      const sc = scans.get(si), p = sc && sc.programs[Number(b.dataset.i)];
+      if (!p) return;
+      b.disabled = true;
+      try {
+        const ports = await post("/api/config/free-ports", { used: usedPorts() });
+        const names = new Set(list.map((m) => (m.name || "").toLowerCase()));
+        let name = p.name, n = 2;
+        while (names.has(name.toLowerCase())) name = `${p.name} ${n++}`;
+        const m = { orig_name: null, name, type: p.type, enabled: true, listen: true, host: "127.0.0.1",
+          cmd_port: ports.cmd_port, data_port: null, kiss_port: ports.kiss_port, program: p.path, args: "",
+          start_with_mux: false, clear_sound_devices: false, settings_file: null };
+        list.push(m);
+        catalogOf.set(m, p.catalog_id);
+        sc.added.add(Number(b.dataset.i));
+        const own = settingsEntry(m)
+          ? `Click "${msLabel(settingsEntry(m))}" on its card to put them in ${p.name}'s settings`
+          : "Set the same ports in the modem's own settings";
+        banner("ok", `Added ${name} to ${st.name}: command port ${ports.cmd_port} (data ${ports.cmd_port + 1}), KISS port ${ports.kiss_port}. ${own}, then press Save.`);
+      } catch (err) { banner("warn", `Can't add ${p.name}: ${err.message}`); }
+      tests.clear(); msets.clear(); render(); return;
+    }
+    case "up": [list[mi - 1], list[mi]] = [list[mi], list[mi - 1]]; tests.clear(); msets.clear(); render(); return;
+    case "down": [list[mi + 1], list[mi]] = [list[mi], list[mi + 1]]; tests.clear(); msets.clear(); render(); return;
     case "remove":
       if (st.tx_modem === list[mi].name) st.tx_modem = null;
-      list.splice(mi, 1); tests.clear(); render(); return;
+      list.splice(mi, 1); tests.clear(); msets.clear(); render(); return;
     case "browse": {
       b.disabled = true; b.textContent = "Choose in the window…";
       try {
         const j = await post("/api/config/browse", { start: list[mi].program || null });
         if (j.path) list[mi].program = j.path;
       } catch (err) { banner("warn", `Browse: ${err.message}`); }
+      render(); return;
+    }
+    case "ms-use": {
+      list[mi].settings_file = b.dataset.file;
+      msets.delete(`${si}/${mi}`); render();
+      document.querySelector(`[data-s="${si}"] [data-m="${mi}"] button[data-act=ms-check]`)?.click();
+      return;
+    }
+    case "ms-check":
+    case "ms-write": {
+      const m = list[mi], e = settingsEntry(m), key = `${si}/${mi}`;
+      if (!e) return;
+      if (!m.program) { msets.set(key, { cls: "bad", html: "Set the program first." }); render(); return; }
+      if (!m.cmd_port) { msets.set(key, { cls: "bad", html: "Set the command port first." }); render(); return; }
+      msets.set(key, { cls: "wait", html: b.dataset.act === "ms-write" ? "Writing…" : "Reading the settings file…" }); render();
+      try {
+        const j = await post("/api/config/modem-settings", msBody(st, m, e, b.dataset.act === "ms-write"));
+        msets.set(key, msResult(e, j, !j.error && !j.taken_by && (j.written || !(j.changes || []).length) ? msArgs(m) : "", st.name || ""));
+      }
+      catch (err) { msets.set(key, { cls: "bad", html: esc(err.message) }); }
       render(); return;
     }
     case "test": {

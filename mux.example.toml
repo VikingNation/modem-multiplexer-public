@@ -9,7 +9,7 @@
 # Each modem moves to its own ports, set in the modem's own settings:
 #   VARA:    TCP Command Port / KISS Port (VARA.ini or Settings)
 #   Mercury: arq_tcp_base_port / broadcast_tcp_port (mercury.ini)
-#   Data2G:  command_port / kiss_port in its settings file, or --command-port / --kiss-port
+#   Data2G:  command_port / kiss_port in its settings file for the callsign (--config)
 # The data port is always the command port + 1, on both sides.
 # Modems: VARA is on; Mercury and Data2G are here with enabled = false: set enabled = true for
 # the ones you have. With more than one, every modem listens for calls (Trimode) and calls,
@@ -92,9 +92,12 @@ relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the mo
   kiss_port = 18102
   # Start it with Start-Data2G.bat, or let the mux start it.
   # program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --command-port 18500 --kiss-port 18102'
+  # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf"'
   # start_with_mux = true
   # Take input_device and output_device out of the --config file before each start, so Data2G
   # starts with no sound devices and you pick them in its window. Only if Data2G hangs at
   # start-up on a saved device (seen with VB-Audio loopback). Default false: left alone.
   # clear_sound_devices = true
+  # The modem's own settings file, for the configuration page's "Set its ports" button, when it
+  # isn't the catalog's usual one: Aether's second radio (Aether 0.3.0 and later), for example.
+  # settings_file = '%APPDATA%\aether-hf\radios\2\station.toml'

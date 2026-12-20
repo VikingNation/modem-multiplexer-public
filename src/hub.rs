@@ -130,6 +130,8 @@ struct Inner {
     controls: HashMap<String, mpsc::UnboundedSender<Control>>,
     events: VecDeque<LogEntry>,
     next_seq: u64,
+    /// When shutting down began (unix seconds): the status pages show "Closed for business".
+    closing: Option<f64>,
 }
 
 pub struct Hub {
@@ -152,6 +154,7 @@ impl Hub {
                 controls: HashMap::new(),
                 events: VecDeque::new(),
                 next_seq: 1,
+                closing: None,
             }),
             started: unix_now(),
         }
@@ -201,6 +204,11 @@ impl Hub {
         v
     }
 
+    /// The mux is shutting down: say so in the status, so the pages know it wasn't a crash.
+    pub fn set_closing(&self) {
+        self.lock().closing.get_or_insert_with(unix_now);
+    }
+
     pub fn snapshot(&self) -> serde_json::Value {
         let g = self.lock();
         let instances: Vec<&InstanceStatus> = g.order.iter().filter_map(|n| g.instances.get(n)).collect();
@@ -210,6 +218,7 @@ impl Hub {
             "commit_date": env!("MUX_GIT_DATE"),
             "started": self.started,
             "now": unix_now(),
+            "closing": g.closing,
             "instances": instances,
         })
     }

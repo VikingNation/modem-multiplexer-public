@@ -73,6 +73,8 @@ pre.disclaimer { margin: 12px 0 0; padding: 14px 16px; max-height: 60vh; overflo
 <header>
   <h1>About</h1>
   <span class="spacer"></span>
+  <a href="/modems" title="Which modems have been tested with which client programs, and the modem catalog">Modems</a>
+  <a href="/bandplan" title="The Modem Multiplexer frequency plan for testing on 40 m and 20 m">Band plan</a>
   <a href="/config">Configuration</a>
   <a href="/">← Status</a>
 </header>
@@ -90,6 +92,13 @@ pre.disclaimer { margin: 12px 0 0; padding: 14px 16px; max-height: 60vh; overflo
     <p>In the USA, the FCC Part 97.221(b) restricts automatic controlled unattended stations (ACDS). For instance, on 40 meters, the designated segment is from 7.100 to 7.105 MHz, just 5 kHz wide. A single 2.7 kHz signal would occupy more than half of that! Using the same frequencies as operational gateways reduces space for regular message traffic and emergency/backup communications. Also, consider other programs and services besides Winlink with its 250 plus US RMS Gateways under the FCC rules for automatically controlled digital stations.</p>
     <p>To coordinate P2P tests, please work with another operator and select authorized frequencies away from active Winlink gateway subbands. The rules permit wide bandwidths outside the ACDS sub-bands only if stations have a control operator present during transmissions. Direct testing allows developers to assess modem performance, identify issues, and share findings while maintaining routine Winlink RMS gateway station availability.</p>
     <p class="source">Source: “Testing of Experimental Modems using Winlink”, posted by VA3ZTF on behalf of Chris Steinhardt, President, ARSFI, in the Winlink Programs Group: <a href="https://groups.google.com/g/winlink-programs-group/c/atkbn03wSyg" target="_blank" rel="noopener">groups.google.com/g/winlink-programs-group</a> (visible to the group's members).</p>
+  </section>
+  <section>
+    <h2>Proposed band plan</h2>
+    <p>To give testers a common place to meet on 40 m and 20 m, K3JSJ is proposing a frequency plan: one slot for wide band modems (W1, up to 2800 Hz) and three slots for 500 Hz modems (-1, CF and +1). The proposed slots sit above the VarAC frequency band and below the SafecomLink PACTOR band, away from the Winlink RMS gateway and ACDS sub-bands.</p>
+    <p>The <a href="/bandplan">Band plan page</a> shows the chart and each channel's dial and center frequency, and lets you download the plan to add to VarAC's or SafecomLink's frequency list.</p>
+    <p><b>It's a proposal, not a settled plan, and your input is welcome:</b> please email comments to <a href="mailto:k3jsj@arrl.net">k3jsj@arrl.net</a>.</p>
+    <div class="row"><a href="/bandplan"><button>Open the band plan</button></a></div>
   </section>
   <section class="doc" data-file="disclaimer" data-label="disclaimer">
     <h2>Disclaimer and terms of use</h2>

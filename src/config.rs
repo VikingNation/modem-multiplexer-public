@@ -115,6 +115,11 @@ pub struct ModemCfg {
     /// loopback cables). Default false: the sound devices are left alone.
     #[serde(default)]
     pub clear_sound_devices: bool,
+    /// The modem's own settings file, for the configuration page's "Set its ports" button,
+    /// when it isn't the catalog's usual one: Aether's second radio, for example
+    /// (`%APPDATA%\aether-hf\radios\2\station.toml`). `%NAME%` is an environment variable.
+    #[serde(default)]
+    pub settings_file: Option<String>,
     /// This modem's fix-ups (whole table); default: the station's.
     pub fixups: Option<Fixups>,
 }
@@ -504,6 +509,7 @@ impl Config {
                 args: String::new(),
                 start_with_mux: false,
                 clear_sound_devices: false,
+                settings_file: None,
                 fixups: None,
             };
             out.push(Station {

@@ -167,7 +167,7 @@ ul.todo li { margin-bottom: 6px; }
 
   <section class="station step" id="step2" hidden>
     <h2>Modems for <span id="call2"></span></h2>
-    <p class="lead">Tick the modems to use and pick each one's program. Each callsign needs its own copy of a modem program (its own folder), because the ports are kept in the program's folder.</p>
+    <p class="lead">Tick the modems to use and pick each one's program. VARA and Mercury need their own copy of the program for each callsign (their own folder), because they keep their ports in the program's folder. Data2G and Aether serve several callsigns from one copy, with a settings file for each.</p>
     <div id="picks"></div>
     <p class="hint" id="found-hint">Looking for installed modem programs…</p>
     <div class="nav"><button id="back2">Back</button><button class="primary" id="next2">Next</button></div>
@@ -207,15 +207,27 @@ function buildHtml(s) {
   return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
 }
 
+// The wizard's own modems; the catalog's other modems (Aether...) are added when the page has
+// them (addCatalog). Each is kept in `state` by its key: the type, or "cat:" and its catalog id.
 const MODEMS = [
-  { type: "vara", label: "VARA", what: "VARA HF or VARA FM (VARA.exe, VARAFM.exe)", start: false },
-  { type: "mercury", label: "Mercury", what: "Mercury HF modem (mercury-ui.exe or mercury.exe)", start: false },
-  { type: "data2g", label: "Data2G", what: "Data2G (data2g-gui.exe or data2g-web.exe)", start: true },
+  { key: "vara", type: "vara", label: "VARA", what: "VARA HF or VARA FM (VARA.exe, VARAFM.exe)", exe: "VARA.exe", start: false },
+  { key: "mercury", type: "mercury", label: "Mercury", what: "Mercury HF modem (mercury-ui.exe or mercury.exe)", exe: "mercury-ui.exe", start: false },
+  { key: "data2g", type: "data2g", label: "Data2G", what: "Data2G (data2g-gui.exe or data2g-web.exe)", exe: "data2g-gui.exe", start: true },
 ];
 let info = { config: "", exists: true, setup: false };
-const state = { call: "", file: "", use: { vara: true, mercury: false, data2g: false }, program: {}, start: {}, replace: false, plan: null };
-for (const m of MODEMS) state.start[m.type] = m.start;
+const state = { call: "", file: "", use: { vara: true, mercury: false, data2g: false }, program: {}, start: {}, sfile: {}, replace: false, plan: null };
+for (const m of MODEMS) state.start[m.key] = m.start;
 let found = [];
+function addCatalog(list) {
+  for (const c of list || []) {
+    const key = `cat:${c.id}`;
+    if (MODEMS.some((m) => m.key === key)) continue;
+    const what = `From the modem catalog (${c.exe.join(" or ")})${c.settings ? "" : ". The catalog doesn't say where it keeps its settings: you set its ports in it yourself"}`;
+    MODEMS.push({ key, type: "generic-vara", catalog: c.id, label: c.name, what, exe: c.exe[0], homepage: c.homepage, start: false });
+    state.start[key] = false;
+  }
+}
+const keyOf = (pm) => (pm.catalog_id ? `cat:${pm.catalog_id}` : pm.type);
 
 function banner(cls, text) { $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : ""; }
 async function post(url, body) {
@@ -279,14 +291,16 @@ $("next1").addEventListener("click", () => {
 // Step 2: the modems and their programs.
 function renderPicks() {
   $("picks").innerHTML = MODEMS.map((m) => {
-    const list = found.filter((f) => f.type === m.type);
-    const opts = list.map((f) => `<option value="${esc(f.path)}"${f.path === state.program[m.type] ? " selected" : ""}>${esc(f.path)}${f.used_by ? ` (used by ${esc(f.used_by)})` : ""}</option>`).join("");
-    return `<div class="pick${state.use[m.type] ? "" : " off"}" data-t="${m.type}">
-      <div class="pick-head"><label class="c"><input type="checkbox" data-k="use"${state.use[m.type] ? " checked" : ""}> <b>${m.label}</b></label><span class="what">${esc(m.what)}</span></div>
+    const k = m.key;
+    const list = found.filter((f) => (m.catalog ? f.catalog_id === m.catalog : f.type === m.type));
+    const opts = list.map((f) => `<option value="${esc(f.path)}"${f.path === state.program[k] ? " selected" : ""}>${esc(f.path)}${f.used_by ? ` (used by ${esc(f.used_by)})` : ""}</option>`).join("");
+    const get = m.homepage ? ` (<a href="${esc(m.homepage)}" target="_blank" rel="noopener">get it</a>)` : "";
+    return `<div class="pick${state.use[k] ? "" : " off"}" data-t="${esc(k)}">
+      <div class="pick-head"><label class="c"><input type="checkbox" data-k="use"${state.use[k] ? " checked" : ""}> <b>${esc(m.label)}</b></label><span class="what">${esc(m.what)}</span></div>
       <div class="rows">
-        ${list.length ? `<label class="f">Found on this PC<select data-k="found"><option value="">Pick one…</option>${opts}</select></label>` : `<div class="hint">No ${m.label} program found in the usual places: browse for it.</div>`}
-        <label class="f">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(state.program[m.type] || "")}" placeholder="C:\\…\\${m.type === "vara" ? "VARA.exe" : m.type === "mercury" ? "mercury-ui.exe" : "data2g-gui.exe"}"><button data-k="browse">Browse…</button></span></label>
-        <label class="c"><input type="checkbox" data-k="start"${state.start[m.type] ? " checked" : ""}> Start it with the mux${m.type === "data2g" ? " (recommended: Data2G gets its ports on its command line)" : ""}</label>
+        ${list.length ? `<label class="f">Found on this PC<select data-k="found"><option value="">Pick one…</option>${opts}</select></label>` : `<div class="hint">No ${esc(m.label)} program found in the usual places: browse for it${get}.</div>`}
+        <label class="f">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(state.program[k] || "")}" placeholder="C:\\…\\${esc(m.exe)}"><button data-k="browse">Browse…</button></span></label>
+        <label class="c"><input type="checkbox" data-k="start"${state.start[k] ? " checked" : ""}> Start it with the mux${m.type === "data2g" ? " (recommended: the mux starts Data2G with this callsign's own settings file)" : ""}</label>
       </div></div>`;
   }).join("");
 }
@@ -319,13 +333,16 @@ function request() {
     callsign: state.call,
     file: state.file,
     replace: state.replace,
-    modems: MODEMS.filter((m) => state.use[m.type]).map((m) => ({ type: m.type, program: state.program[m.type] || "", start_with_mux: !!state.start[m.type] })),
+    modems: MODEMS.filter((m) => state.use[m.key]).map((m) => ({
+      type: m.type, program: state.program[m.key] || "", start_with_mux: !!state.start[m.key],
+      catalog_id: m.catalog || null, settings_file: (m.catalog && state.sfile[m.key]) || null,
+    })),
   };
 }
 $("next2").addEventListener("click", async () => {
   const req = request();
   if (!req.modems.length) { banner("warn", "Tick at least one modem."); return; }
-  const missing = MODEMS.find((m) => state.use[m.type] && !state.program[m.type]);
+  const missing = MODEMS.find((m) => state.use[m.key] && !state.program[m.key]);
   if (missing) { banner("warn", `Pick the ${missing.label} program, or untick ${missing.label}.`); return; }
   await check();
 });
@@ -346,9 +363,19 @@ async function check() {
     banner("warn", err.message);
   } finally { b.disabled = $("recheck").disabled = false; }
 }
+// A catalog modem with several settings files (Aether's radios): which one is this callsign's.
+function choicesHtml(m) {
+  if (!m.catalog_id || (m.choices || []).length < 2) return "";
+  const opts = m.choices.map((c) => {
+    const whose = c.taken_by ? `${c.taken_by}'s` : c.call ? `holds ${c.call}` : "no callsign yet";
+    return `<option value="${esc(c.file)}"${c.file === m.file ? " selected" : ""}${c.taken_by ? " disabled" : ""}>${esc(c.file)} (${esc(whose)})</option>`;
+  }).join("");
+  return `<label class="f">Settings file<select class="mono" data-sfile="${esc(keyOf(m))}">${m.file ? "" : `<option value="">Pick one…</option>`}${opts}</select></label>`;
+}
 function changesHtml(m) {
-  if (m.manual) return `<div class="box warn">${esc(m.manual)}</div>`;
+  if (m.manual) return choicesHtml(m) + `<div class="box warn">${esc(m.manual)}</div>`;
   const made = m.copy_from ? `<br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>, with:` : "";
+  if (m.catalog_id && m.note) return `<div class="box info">${esc(m.note)}</div>` + changesHtml({ ...m, note: null });
   if (m.file && !m.changes.length && m.copy_from) return `<span class="mono">${esc(m.file)}</span><br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>`;
   if (m.file && !m.changes.length) return `<span class="mono">${esc(m.file)}</span><br>already set: nothing to change`;
   if (m.file) return `<span class="mono">${esc(m.file)}</span>${made}<br>` + m.changes.map((c) => `${esc(c.key)}: ${c.old == null ? "(not set)" : esc(c.old)} → <b>${esc(c.new)}</b>`).join("<br>");
@@ -366,10 +393,11 @@ function renderPlan() {
   h += `<h3 style="font-size:14px;margin:10px 0 0">Modems</h3>
     <table class="plan"><tr><th>Modem</th><th>Command</th><th>Data</th><th>KISS</th><th>Its settings</th></tr>` +
     p.modems.map((m) => `<tr><td><b>${esc(m.name)}</b><br><span class="mono">${esc(m.program)}</span>${m.start_with_mux ? "<br>starts with the mux" : ""}${m.args ? `<br>arguments: <span class="mono">${esc(m.args)}</span>` : ""}</td>
-      <td class="num">${m.cmd_port}</td><td class="num">${m.data_port}</td><td class="num">${m.kiss_port}</td><td>${changesHtml(m)}</td></tr>`).join("") + "</table>";
+      <td class="num">${m.cmd_port}</td><td class="num">${m.data_port}</td><td class="num">${m.kiss_port}</td><td>${m.manual ? "" : choicesHtml(m)}${changesHtml(m)}</td></tr>`).join("") + "</table>";
   h += `<p class="hint">TX modem at start-up: ${esc(p.modems[0].name)} (change it on the status page). ${p.modems.length > 1 ? "All the modems listen for calls (Trimode)." : ""}</p>`;
   $("plan").innerHTML = h;
   $("replace")?.addEventListener("change", (e) => { state.replace = e.target.checked; updateApply(); });
+  document.querySelectorAll("[data-sfile]").forEach((sel) => sel.addEventListener("change", () => { state.sfile[sel.dataset.sfile] = sel.value; check(); }));
   updateApply();
 }
 function updateApply() {
@@ -402,6 +430,7 @@ function renderResult(d) {
   const todo = [`In VarAC for ${esc(p.callsign)}, set the VARA modem's TCP command port to <b>${p.varac_cmd_port}</b> and its KISS port to <b>${p.varac_kiss_port}</b> (VarAC's VARA ports are the mux's).`];
   for (const m of p.modems) {
     if (m.manual) todo.push(`${esc(m.name)}: ${esc(m.manual)}`);
+    else if (m.settings_file) todo.push(`${esc(m.name)} for ${esc(p.callsign)} uses the settings file <span class="mono">${esc(m.settings_file)}</span>: the configuration page sets its ports there. Start ${esc(m.name)} so that it runs those settings (in Aether, the radio they belong to).`);
     else if (m.note) todo.push(`${esc(m.name)}: ${esc(m.note)}`);
     const failed = d.files.find((f) => f.modem === m.name && f.error);
     if (failed) todo.push(`${esc(m.name)}: set its ports by hand: command ${m.cmd_port}, KISS ${m.kiss_port}.`);
@@ -453,7 +482,9 @@ const sameFile = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === Stri
     $("build").innerHTML = buildHtml(s);
   } catch {}
   try {
-    found = (await post("/api/wizard/find", {})).programs || [];
+    const j = await post("/api/wizard/find", {});
+    found = j.programs || [];
+    addCatalog(j.catalog);
     $("found-hint").textContent = `Found ${found.length} modem program${found.length === 1 ? "" : "s"} in C:\\, Program Files and your Programs folder. Programs another callsign uses are marked.`;
   } catch (err) {
     $("found-hint").textContent = `Couldn't look for modem programs (${err.message}): browse for them.`;

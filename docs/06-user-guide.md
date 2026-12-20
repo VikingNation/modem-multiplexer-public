@@ -1,6 +1,6 @@
 # Modem Multiplexer: user guide
 
-The Modem Multiplexer lets **VarAC use several HF and FM modems at once on one radio**: VARA (HF or FM), Mercury and Data2G. It works the way an RMS Trimode gateway does. VarAC sees one VARA modem. Behind it, the mux:
+The Modem Multiplexer lets **VarAC use several HF and FM modems at once on one radio**: VARA (HF or FM), Mercury and Data2G, and other modems with VARA's interface listed in its modem catalog, such as Aether (section 6). It works the way an RMS Trimode gateway does. VarAC sees one VARA modem. Behind it, the mux:
 
 - keeps every modem listening,
 - lets whichever modem hears a call answer it,
@@ -80,7 +80,7 @@ cd modem-multiplexer-public
 cargo build --release
 ```
 
-The program is `target\release\modem-mux.exe`. Each build records the git commit it was made from, which the pages show at the bottom ("Version 0.1.0 · commit …").
+The program is `target\release\modem-mux.exe`. Each build records the git commit it was made from, which the pages show at the bottom ("Version 0.1.0-beta3 · commit …").
 
 A release build also makes this guide as a PDF, `target\release\modem-mux-user-guide.pdf`, to hand out with the program. Edge (or Chrome) prints it during the build. Set `MUX_NO_PDF=1` to skip it. If no browser is found, the build only warns.
 
@@ -113,11 +113,12 @@ The wizard has four steps.
 
 ### Step 2: modems
 
-- Tick the modems to use for this callsign: **VARA**, **Mercury** and/or **Data2G**.
+- Tick the modems to use for this callsign: **VARA**, **Mercury**, **Data2G**, and the other modems in the modem catalog (section 6), such as **Aether**.
 - For each one, choose the program:
   - **Found on this PC:** programs found in `C:\`, Program Files and your Programs folder. Programs another callsign already uses are marked.
   - **Browse…** opens a normal Windows file picker.
-- **Start it with the mux:** the mux starts the program when the mux starts. **Don't tick it for Mercury yet** (section 10: it can crash Windows Audio; use `Start-Mercury.bat`). This is ticked for Data2G, because the mux gives Data2G its own settings file (`--config`) and ports on the command line. Data2G started from its own shortcut uses its usual settings file instead. To start Data2G yourself with the callsign's file, use `Start-Data2G.bat` (section 5).
+- **Aether** serves several callsigns from one copy: each callsign needs its own radio in Aether. Before setting up a second callsign, add a radio for it in Aether's **Setup**.
+- **Start it with the mux:** the mux starts the program when the mux starts. **Don't tick it for Mercury yet** (section 10: it can crash Windows Audio; use `Start-Mercury.bat`). This is ticked for Data2G, because the mux starts Data2G with the callsign's own settings file (`--config`), which holds its ports. Data2G started from its own shortcut uses its usual settings file instead. To start Data2G yourself with the callsign's file, use `Start-Data2G.bat` (section 5).
 
 ### Step 3: check
 
@@ -128,9 +129,10 @@ Nothing is written until you press **Apply**. This page shows:
 - **What changes in each modem's own settings:**
   - **VARA:** `TCP Command Port` and `KISS Port` in `VARA.ini` (or `VARAFM.ini`), next to the program.
   - **Mercury:** `arq_tcp_base_port` and `broadcast_tcp_port` in `mercury.ini`, plus a separate `ui_port` if another Mercury copy already uses the same one.
-  - **Data2G:** a settings file of its own for each callsign, `data2g-<callsign>-modem-mux.conf` (for example `data2g-N0CALL-modem-mux.conf`), in the same folder as Data2G's usual `data2g.conf`. That is normally your Windows profile's Data2G folder, `%LOCALAPPDATA%\Data2G`, which is `C:\Users\<you>\AppData\Local\Data2G` (for example `C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf`). If you run a portable Data2G that keeps a `data2g.conf` next to its program, the file goes next to the program instead. The wizard's summary shows the full path it used. The wizard makes it as a copy of that `data2g.conf`, so the sound card and rig settings carry over. Then it sets `command_port`, `kiss_port` and `mycall` (the callsign) in the copy. Data2G's usual file isn't changed. The mux starts Data2G with `--config "<that file>"`, plus `--command-port` and `--kiss-port`. If the file is there already (the callsign set up again), the wizard changes it in place, after a backup.
+  - **Data2G:** a settings file of its own for each callsign, `data2g-<callsign>-modem-mux.conf` (for example `data2g-N0CALL-modem-mux.conf`), in the same folder as Data2G's usual `data2g.conf`. That is normally your Windows profile's Data2G folder, `%LOCALAPPDATA%\Data2G`, which is `C:\Users\<you>\AppData\Local\Data2G` (for example `C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf`). If you run a portable Data2G that keeps a `data2g.conf` next to its program, the file goes next to the program instead. The wizard's summary shows the full path it used. The wizard makes it as a copy of that `data2g.conf`, so the sound card and rig settings carry over. Then it sets `command_port`, `kiss_port` and `mycall` (the callsign) in the copy. Data2G's usual file isn't changed. The mux starts Data2G with `--config "<that file>"`, so its ports come from that file, as VARA's and Mercury's come from theirs. If the file is there already (the callsign set up again), the wizard changes it in place, after a backup.
+  - **A modem from the catalog (Aether):** the keys its catalog entry names, the same as the **Set *modem*'s ports** button on the configuration page. For Aether: `callsign`, `[host] bind` and `[kiss] bind` in the radio's `station.toml`. The first radio's is `%APPDATA%\aether-hf\station.toml`, and each added radio has its own in `%APPDATA%\aether-hf\radios\<number>\station.toml`. The wizard picks a radio no other callsign of the configuration uses: one that holds this callsign already, else the first radio, else any free one. If several radios hold the callsign (an old radio left over), it picks the newest file and says so. **Settings file** lists all the radios' files, so you can pick another. A radio other than the first is saved as the modem's **Settings file** in the configuration. If every radio is another callsign's, the wizard says to add one in Aether's Setup.
 - **Warnings**, for example:
-  - **"VARA looks to be running".** A modem that is running writes its settings back when it closes, which would undo the change, so the wizard leaves its file alone. Close the modem and press **Check again**, or set the ports in the modem by hand.
+  - **"VARA looks to be running"** (for Aether, "Aether is running": any copy of `aetherd.exe` counts, since its radios share the program). A modem that is running writes its settings back when it closes, which would undo the change, so the wizard leaves its file alone. Close the modem and press **Check again**, or set the ports in the modem by hand.
   - **No `VARA.ini` yet.** A VARA copy that has never been run has no `VARA.ini`. Start it once, close it, then press **Check again**.
   - **No `data2g.conf` to copy.** Data2G creates its settings file when it saves its settings. Run Data2G, set it up (sound card, rig) and save, close it, then press **Check again**.
 - **If the callsign is already in the file,** tick **Set it up again** to replace it. It keeps its existing VarAC and modem ports.
@@ -212,7 +214,7 @@ For each Data2G it:
 1. Skips it if something already answers on its command port (it is running). If a Data2G with the same settings file is running but its port doesn't answer, it is hung: end it in Task Manager and run the script again.
 2. Checks the Windows Audio service and starts it if it is stopped (it asks for administrator rights). A Data2G started without the sound system hangs.
 3. If the modem has `clear_sound_devices = true`, takes the sound devices out of the callsign's settings file (section 4.2).
-4. Starts Data2G with the program and arguments from the configuration file: `--config "<data2g-<callsign>-modem-mux.conf>" --command-port … --kiss-port …`.
+4. Starts Data2G with the program and arguments from the configuration file: `--config "<data2g-<callsign>-modem-mux.conf>"`. The ports are in that file, and it warns if they aren't the configuration's. (If the file isn't there yet, it gives the ports with `--command-port` and `--kiss-port` instead.)
 5. Waits up to 20 s and says whether each one answers on its port.
 
 If the sound devices were taken out, pick them in each Data2G window.
@@ -243,6 +245,41 @@ Below the cards, the **event log** lists events newest first:
 - **Instance** shows only one callsign's events.
 - **Warnings** are highlighted; **Warnings only** hides everything else.
 - **Show detail** adds the routine fixes.
+
+### The Modems page
+
+**Modems**, at the top of the status, configuration and About pages, shows which modems the mux knows and how well each has been tested.
+
+- **Compatibility** is a table of every modem against the client programs: VarAC, SafecomLink, Winlink Express (RMS Express), RMS Trimode, BPQ32 and QtTermTCP. Hover over a status to see the versions tested and the date. K3JSJ keeps this list; you can't change it. Each says:
+  - **Validated:** tested with the Modem Multiplexer and that program; it works.
+  - **Works, with known issues:** it works; the note below the table says what doesn't.
+  - **Doesn't work:** tested, and it doesn't work with that program yet.
+  - **Not tested:** not tried yet. A modem you add yourself is always this.
+- **Modem catalog** lists each modem the setup wizard and **Scan for modems** (section 7) look for: its name, its driver (how the mux talks to it), its program names and the folders searched. Your changes are kept in `modems.local.json` next to the configuration file (section 8), so an update never overwrites them. On the PC running the mux you can:
+  - **Edit** a modem, for example to add the folder you installed it in. A search path can use Windows variables such as `%LOCALAPPDATA%`, and a path ending in `\*` means every folder inside it. With no search paths, the usual folders are searched: the folders in `C:\`, Program Files and Program Files (x86), and your Programs folder.
+  - **Add a modem…** that isn't listed. Pick the driver "Other modem with VARA's interface (no fix-ups)" unless it is a copy of VARA, Mercury or Data2G. **A modem can only be used through the mux if it speaks VARA's TCP interface.** One with its own interface, such as ARDOP, needs support in the mux first.
+  - **Hide** a published modem (**Show again** brings it back), **Delete** one you added, and **Reset to published** to drop your changes.
+- **Updates** says which copy of the catalog and of the compatibility list is in use (built into the program, or downloaded) and its date. **Check for updates** downloads the latest ones from `downloads.k3jsj.net`. **The mux only goes on the internet when you press it**: it never checks by itself. Whichever copy is newer, the downloaded one or the one built into the program, is used.
+
+To ask for a modem to be added or tested, or to report how one works with your client program, send a note to **k3jsj@arrl.net**.
+
+### The Band plan page (proposed)
+
+**Band plan**, at the top of the pages, shows a **proposed** frequency plan for testing modems with the Modem Multiplexer on 40 m and 20 m, to give testers a common place to meet. **It's a proposal, not a settled plan, and input is welcome:** please email comments to **k3jsj@arrl.net**. It may change with what operators report.
+
+- **One slot for wide modems** (W1, up to 2800 Hz) and, above it, **three slots for 500 Hz modems** (-1, CF and +1, 750 Hz apart), with at least 250 Hz clear between the edges of every slot.
+- The proposed slots sit **above the VarAC frequency band and below the SafecomLink PACTOR band**, away from the Winlink RMS gateway and ACDS sub-bands (see About).
+- The page shows the chart and, for each band, a table of each channel's **dial frequency** (set the radio there, in USB) and **center frequency** (where the middle of the signal lands, with the modem's audio centered at 1500 Hz).
+- **modem-mux-frequency-plan.txt**, linked on the page, holds the same channels in the format VarAC's and SafecomLink's frequency lists use, so you can add them there and pick each slot by name.
+
+| Slot | 20 m dial (USB) | 20 m center | 40 m dial (USB) | 40 m center |
+|---|---:|---:|---:|---:|
+| W1 (up to 2800 Hz) | 14.112.500 | 14.114.000 | 7.112.500 | 7.114.000 |
+| -1 (500 Hz) | 14.114.650 | 14.116.150 | 7.114.650 | 7.116.150 |
+| CF (500 Hz) | 14.115.400 | 14.116.900 | 7.115.400 | 7.116.900 |
+| +1 (500 Hz) | 14.116.150 | 14.117.650 | 7.116.150 | 7.117.650 |
+
+**Your input is welcome.** If you test on these frequencies, or think the proposal should change (slots, spacing, bands, or a clash with other activity you hear there), please send a note to **k3jsj@arrl.net**.
 
 ## 7. The configuration page
 
@@ -278,14 +315,21 @@ For each modem:
 
 | Field | What it is |
 |---|---|
-| Name, type | VARA, Mercury, Data2G, or "Other (VARA interface)" |
+| Name, type | The modem's name, and its type: a modem from the catalog (VARA HF, VARA FM, Mercury, Data2G, Aether, or one you added on the Modems page), "Other (VARA interface)" or "Auto". The file keeps only how the mux talks to it (`type = "vara"` and so on) |
 | Host, command / data / KISS port | Where the modem listens. These must match the modem's own settings |
 | Program, arguments | The modem program (**Browse…**) and its command line |
 | Enabled | Off: the mux doesn't use it |
 | Listen for calls | Off: it only transmits when it is the TX modem |
 | Start with the mux | The mux starts the program if it isn't already running |
 
-- **Up and down arrows** move a modem; **Remove** deletes it; **+ Add modem** adds one.
+- **Up and down arrows** move a modem; **Remove** deletes it; **+ Add modem** adds a blank one.
+- **Scan for modems** looks for the catalog's modem programs on this PC (in the folders set on the Modems page) and lists each one found, with its compatibility and whether another callsign already uses it. **Add** puts it on the callsign with its name, type and program, host 127.0.0.1 and free ports.
+  - **Set the same ports in the modem's own settings**: the page says which. Add doesn't change the modem's files (the setup wizard does, for VARA, Mercury, Data2G and the catalog's other modems such as Aether). Or use the **Set *modem*'s ports** button on its card (below).
+  - A program another callsign uses can't be added: each callsign needs its own copy, in its own folder. Data2G is the exception, but it needs its own settings file for each callsign, which the setup wizard makes.
+  - Nothing is saved until you press **Save**.
+- A modem from the catalog shows a line with its compatibility, from the Modems page.
+- **Set *modem*'s ports** (and callsign) is on each modem from the catalog that says where the modem keeps its own settings: VARA HF and VARA FM (`VARA.ini` or `VARAFM.ini` beside the program), Mercury (`mercury.ini`), Data2G (the file named with `--config` in Arguments, one for each callsign) and Aether (`%APPDATA%\aether-hf\station.toml`). It shows what would change in that file to match the card's ports, and the callsign for Data2G and Aether. **Write these** changes the file and keeps a dated copy of the old one. A Data2G set up by an older version may also have `--command-port` and `--kiss-port` in Arguments, which win over the file: the page takes them out once the file has the ports, so press **Save** afterwards. Close the modem first, since it saves its own settings when it closes and would undo the change; the page says so if it's running. The modem must have run once, so the file exists.
+- **Settings file**, under the button, is for a modem whose settings aren't in the usual place. Aether 0.3.0 and later runs a second callsign as a second **radio** (added in Aether's Setup), and keeps that radio's settings in `%APPDATA%\aether-hf\radios\<number>\station.toml`. Put that file in the N1CALL Aether card's **Settings file** box. If you press the button on a card whose file belongs to another callsign, the page won't change it: it lists the settings files it finds nearby, with the callsign in each, and a **Use this** button. Press **Save** to keep the choice.
 - **Test connection** opens the modem's ports and shows its version.
 
 ### Saving
@@ -303,6 +347,8 @@ In the mux's folder (next to the configuration file):
 | `mux.toml` (or the name you gave) | The configuration. You can edit it in a text editor too |
 | `mux.20261211-053342.toml.bak` | A backup made each time the configuration page or wizard saves. The time is UTC. Delete old ones when you no longer need them |
 | `mux.tx.json` | The TX modem picked for each callsign on the status page. Delete it to go back to "TX modem at start-up" |
+| `modems.local.json` | Your changes to the modem catalog, made on the Modems page. Delete it to go back to the published catalog |
+| `modems.downloaded.json`, `validation.downloaded.json` | The catalog and compatibility list downloaded by **Check for updates** on the Modems page. Delete them to use the ones built into the program |
 | `logs\<callsign>-<time>.jsonl` | The traffic log: everything VarAC, the mux and the modems sent each other. Useful when reporting a problem. Turn it off with `traffic = false` under `[log]` |
 
 The modems' own settings files, which the mux changes (section 3):
@@ -312,6 +358,7 @@ The modems' own settings files, which the mux changes (section 3):
 | `VARA.ini` (`VARAFM.ini` for VARA FM) | Next to `VARA.exe` (`VARAFM.exe`) | The wizard sets `TCP Command Port` and `KISS Port` |
 | `mercury.ini` | Next to the Mercury program | The wizard sets `arq_tcp_base_port` and `broadcast_tcp_port`, and `ui_port` if another Mercury copy uses the same one |
 | `data2g-<callsign>-modem-mux.conf` | `C:\Users\<you>\AppData\Local\Data2G` (`%LOCALAPPDATA%\Data2G`), or next to a portable Data2G | The wizard makes it from Data2G's `data2g.conf` and sets `command_port`, `kiss_port` and `mycall`. With `clear_sound_devices = true`, `input_device` and `output_device` are taken out each time the mux or `Start-Data2G.bat` starts Data2G (section 4.2) |
+| `station.toml` (Aether) | `%APPDATA%\aether-hf`, and `radios\<number>` below it for each added radio | The wizard and **Set Aether's ports** set `callsign`, `[host] bind` and `[kiss] bind` |
 | `<file>.<time>.bak` (for example `VARA.ini.20261211-053342.bak`) | Next to the file | The file as it was before the wizard changed it. The time is UTC |
 
 Data2G's usual `data2g.conf` is never changed.
@@ -344,6 +391,7 @@ The Modem Multiplexer is beta software. These are known, and either can't be fix
   - VarAC's log and its version replies to other stations name VARA HF v4.9.3, not Mercury or Data2G;
   - the status page and the mux's log show the modem's real answer;
   - to turn it off, set `version_to_app = ""` under `[fixups]` in the mux's settings file. VarAC then gets the modem's own answer, and its version error comes back with Data2G.
+- **Other modems with VARA's interface** (the "Other (VARA interface)" type, such as Aether) get no fix-ups, and their own answer to VarAC's version question passes unchanged. If VarAC says "Failed to read VARA version" with one, please report it (section 11).
 - **Data2G may send a beacon or broadcast late.** During a QSO, or while it hears another station transmitting, Data2G holds a beacon or broadcast and sends it when the channel is free, up to a minute later. VarAC shows it as sent straight away. VARA and Mercury send at once.
 - **Data2G can hang on a saved sound device** (section 4.2). Set `clear_sound_devices = true` on the Data2G modem to have the mux, and `Start-Data2G.bat`, take the devices out of Data2G's settings file before each start; then pick them in the Data2G window. Off by default.
 - **Data2G hangs if it starts while Windows Audio is down.** See section 9.
@@ -364,7 +412,7 @@ Include:
 1. **What happened, and what you expected.** For example: "N1CALL called me on Data2G; VarAC showed the link but no text came through."
 2. **When:** the date and time, local or UTC (say which), so the log lines can be found.
 3. **Versions:**
-   - the mux's version and commit, shown at the bottom of every page (for example "Version 0.1.0 · commit d09fd97");
+   - the mux's version and commit, shown at the bottom of every page (for example "Version 0.1.0-beta3 · commit 3f82862");
    - VarAC's version;
    - each modem's version, shown on the status page.
 4. **The traffic log** for that time: `logs\<callsign>-<time>.jsonl`, next to the configuration file (section 8). The file name gives the start time, so pick the one that was running then.

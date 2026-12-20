@@ -57,6 +57,9 @@ pub struct ModemForm {
     /// Data2G: clear its sound devices before starting it (see `ModemCfg::clear_sound_devices`).
     #[serde(default)]
     pub clear_sound_devices: bool,
+    /// The modem's own settings file, when not the catalog's usual one (`ModemCfg::settings_file`).
+    #[serde(default)]
+    pub settings_file: Option<String>,
     /// Shown only: the fix-ups this modem runs with, and whether it has its own table.
     #[serde(default, skip_deserializing)]
     pub fixups: Option<Fixups>,
@@ -109,6 +112,7 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
                         args: m.args.clone(),
                         start_with_mux: m.start_with_mux,
                         clear_sound_devices: m.clear_sound_devices,
+                        settings_file: m.settings_file.clone(),
                         fixups: Some(m.fixups.clone().unwrap_or_else(|| st_fx.clone())),
                         own_fixups: m.fixups.is_some(),
                     })
@@ -241,6 +245,8 @@ fn edit_modems(st: &mut Table, sf: &StationForm, fallback: &(String, String)) ->
         set(&mut t, "args", Some(mf.args.as_str().into()), mf.args.is_empty());
         set(&mut t, "start_with_mux", Some(mf.start_with_mux.into()), !mf.start_with_mux);
         set(&mut t, "clear_sound_devices", Some(mf.clear_sound_devices.into()), !mf.clear_sound_devices);
+        let settings_file = mf.settings_file.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        set(&mut t, "settings_file", settings_file.map(Into::into), false);
         if is_new {
             t.decor_mut().set_prefix(format!("\n{head_indent}"));
             let keys: Vec<String> = t.iter().map(|(k, _)| k.to_string()).collect();
@@ -632,6 +638,20 @@ mod tests {
     }
 
     #[test]
+    fn settings_file_saved_and_taken_out_when_empty() {
+        let mut f = form(MULTI);
+        assert!(f.iter().flat_map(|s| &s.modems).all(|m| m.settings_file.is_none()));
+        f[0].modems[1].settings_file = Some(r"%APPDATA%\aether-hf\radios\2\station.toml".into());
+        let out = edit(MULTI, &f).unwrap().replace("\r\n", "\n");
+        assert!(out.contains("\n  settings_file = '%APPDATA%\\aether-hf\\radios\\2\\station.toml'\n") || out.contains("settings_file = \"%APPDATA%"), "{out}");
+        let mut f = form(&out);
+        assert_eq!(f[0].modems[1].settings_file.as_deref(), Some(r"%APPDATA%\aether-hf\radios\2\station.toml"));
+        f[0].modems[1].settings_file = Some("  ".into());
+        let back = edit(&out, &f).unwrap();
+        assert!(!back.contains("settings_file"), "{back}");
+    }
+
+    #[test]
     fn clear_sound_devices_written_only_when_on() {
         let mut f = form(MULTI);
         assert!(f.iter().flat_map(|s| &s.modems).all(|m| !m.clear_sound_devices), "off by default");
@@ -665,6 +685,7 @@ mod tests {
             args: String::new(),
             start_with_mux: false,
             clear_sound_devices: false,
+            settings_file: None,
             fixups: None,
             own_fixups: false,
         });
