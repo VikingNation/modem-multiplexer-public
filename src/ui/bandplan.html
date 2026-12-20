@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Band plan · Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
+  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
+  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
+  --accent: #2a62c4; --accent-bg: #e3ecfb;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+    --accent: #7aa5f0; --accent-bg: #1b2a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+  --accent: #7aa5f0; --accent-bg: #1b2a45;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
+  --accent: #ff5a4a; --accent-bg: #2a0606;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header a { color: var(--accent); text-decoration: none; }
+.spacer { flex: 1; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 24px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+p { margin: 0 0 10px; color: var(--text-2); }
+p:last-child { margin-bottom: 0; }
+section.notice { border-left: 4px solid var(--warn); }
+.source { font-size: 12px; color: var(--text-3); }
+a { color: var(--accent); }
+.project {
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+.chart { display: block; width: 100%; height: auto; background: #ffffff; border-radius: 8px; border: 1px solid var(--border); margin: 6px 0 12px; }
+h3 { margin: 16px 0 6px; font-size: 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+th { color: var(--text-2); font-weight: 600; background: var(--surface-2); }
+td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+th.num { font-family: inherit; }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Band plan</h1>
+  <span class="spacer"></span>
+  <a href="/modems" title="Which modems have been tested with which client programs, and the modem catalog">Modems</a>
+  <a href="/config">Configuration</a>
+  <a href="/about">About</a>
+  <a href="/">← Status</a>
+</header>
+<main>
+  <section>
+    <h2>Proposed Modem Multiplexer frequency plan</h2>
+    <p>A proposed common place to meet for testing modems on 40 m and 20 m: one slot for wide band modems (W1, up to 2800 Hz) and three slots for 500 Hz modems above it (-1, CF and +1, 750 Hz apart), with at least 250 Hz clear between the edges of every slot. The proposed slots sit above the VarAC frequency band and below the SafecomLink PACTOR band.</p>
+    <p><b>It's a proposal, not a settled plan, and your input is welcome:</b> please email comments to <a href="mailto:k3jsj@arrl.net">k3jsj@arrl.net</a>.</p>
+    <img class="chart" src="/bandplan.png" alt="Modem Multiplexer frequency plan: W1 (up to 2.8 kHz, dial 7.1125 / 14.1125), then the -1, CF and +1 slots (CF dial 7.1154 / 14.1154), from 7.112 to 7.120 MHz on 40 m and 14.112 to 14.120 MHz on 20 m">
+  </section>
+  <section>
+    <h2>Channels</h2>
+    <p>Set the radio to the dial frequency in USB. The center frequency is where the middle of the signal lands, with the modem's audio centered at 1500 Hz.</p>
+<!--TABLES-->
+    <p style="margin-top:12px">Download the plan, <a href="/modem-mux-frequency-plan.txt" download>modem-mux-frequency-plan.txt</a>, and add it to the frequency drop-down list in VarAC or SafecomLink, so each channel can be picked by name.</p>
+    <p class="source">Please test experimental modems peer-to-peer, with a control operator present, away from the Winlink RMS gateway and ACDS sub-bands (see <a href="/about">About</a>).</p>
+  </section>
+</main>
+<div class="bottom">
+<div class="project" role="contentinfo" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</div>
+</div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+(async () => {
+  try { document.getElementById("build").innerHTML = buildHtml(await (await fetch("/api/status", { cache: "no-store" })).json()); } catch {}
+})();
+(() => {
+  const bar = document.querySelector(".bottom");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

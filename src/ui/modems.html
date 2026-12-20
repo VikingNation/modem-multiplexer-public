@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modems · Modem Multiplexer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
+  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
+  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
+  --accent: #2a62c4; --accent-bg: #e3ecfb;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+    --accent: #7aa5f0; --accent-bg: #1b2a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
+  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
+  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
+  --accent: #7aa5f0; --accent-bg: #1b2a45;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
+  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
+  --accent: #ff5a4a; --accent-bg: #2a0606;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+header a { color: var(--accent); text-decoration: none; }
+.spacer { flex: 1; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 24px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+p { margin: 0 0 10px; color: var(--text-2); }
+p:last-child { margin-bottom: 0; }
+section.notice { border-left: 4px solid var(--warn); }
+.source { font-size: 12px; color: var(--text-3); }
+a { color: var(--accent); }
+.project {
+  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
+  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
+}
+.project a { color: var(--accent); text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+button { font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 7px; cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+button:hover:not(:disabled) { border-color: var(--text-3); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.row .hint { font-size: 12px; color: var(--text-3); }
+[hidden] { display: none !important; }
+pre.disclaimer { margin: 12px 0 0; padding: 14px 16px; max-height: 60vh; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; color: var(--text); }
+.error { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); white-space: pre-wrap; }
+.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+main { max-width: 1060px; }
+.tbl { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--text-2); font-weight: 600; background: var(--surface-2); }
+.st { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: default; }
+.st.validated { background: var(--ok-bg); color: var(--ok); }
+.st.issues { background: #fff3cd; color: #8a5a00; }
+.st.not-working { background: var(--warn-bg); color: var(--warn); }
+.st.untested { background: var(--surface-2); color: var(--text-3); }
+:root[data-theme="dark"] .st.issues, :root[data-theme="night"] .st.issues { background: #3a2f10; color: #f0c060; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .st.issues { background: #3a2f10; color: #f0c060; } }
+.legend { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 0; font-size: 12px; color: var(--text-3); }
+ul.notes { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); font-size: 13px; }
+.modem { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin-top: 10px; }
+.modem .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.modem .head b { font-size: 14px; }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--surface-2); color: var(--text-3); }
+.tag.edited { background: var(--accent-bg); color: var(--accent); }
+.tag.added { background: var(--ok-bg); color: var(--ok); }
+.kv { display: grid; grid-template-columns: 130px 1fr; gap: 2px 12px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.kv .v { font-family: var(--mono); font-size: 12.5px; color: var(--text); word-break: break-all; }
+.btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+form.edit { display: grid; gap: 10px; margin-top: 10px; }
+label.f { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); font-weight: 600; }
+label.f input, label.f select, label.f textarea { font: inherit; font-weight: 400; font-size: 13px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+label.f textarea { font-family: var(--mono); font-size: 12.5px; min-height: 64px; }
+label.f .hint { font-weight: 400; color: var(--text-3); font-size: 12px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ok { margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); white-space: pre-wrap; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Modems</h1>
+  <span class="spacer"></span>
+  <a href="/bandplan">Band plan</a>
+  <a href="/config">Configuration</a>
+  <a href="/about">About</a>
+  <a href="/">← Status</a>
+</header>
+<main>
+  <section>
+    <h2>Compatibility</h2>
+    <p>Which modems have been tested with the Modem Multiplexer and each client program. K3JSJ keeps this list; hover over a status for the versions tested and notes. A modem you add yourself is <i>not tested</i>.</p>
+    <div class="tbl" id="matrix">Loading…</div>
+    <div class="legend" id="legend"></div>
+    <ul class="notes" id="notes" hidden></ul>
+  </section>
+  <section>
+    <h2>Modem catalog</h2>
+    <p>The modems the setup wizard looks for, the name each has on the configuration page, and where to look for its program. <span id="ro-hint"></span></p>
+    <div class="error" id="cat-err" role="alert" hidden></div>
+    <div id="catalog"></div>
+    <div class="btns" id="add-row" hidden><button id="add">Add a modem…</button></div>
+    <div id="hidden-list"></div>
+  </section>
+  <section>
+    <h2>Updates</h2>
+    <p id="sources"></p>
+    <div class="row" id="update-row" hidden>
+      <button id="update">Check for updates</button>
+      <span class="hint">Downloads the latest modem catalog and validation list from downloads.k3jsj.net. The multiplexer goes on the internet only when you press this.</span>
+    </div>
+    <div class="ok" id="update-ok" hidden></div>
+    <div class="error" id="update-err" role="alert" hidden></div>
+  </section>
+</main>
+<div class="bottom">
+<div class="project" role="contentinfo" aria-label="About">
+  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
+    <span class="dot">·</span> Copyright &copy; 2026
+    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
+    <br><span id="build">Version –</span>
+</div>
+</div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const STATUS = { validated: "Validated", issues: "Works, with known issues", "not-working": "Doesn't work", untested: "Not tested" };
+const DRIVERS = [["generic-vara", "Other modem with VARA's interface (no fix-ups)"], ["vara", "VARA"], ["mercury", "Mercury"], ["data2g", "Data2G"]];
+const ORIGIN = { published: "", edited: "edited by you", added: "added by you" };
+let S = null, editable = false, editing = null;
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Mux": "1" }, body: body === undefined ? "{}" : JSON.stringify(body) });
+  let j = null;
+  try { j = await r.json(); } catch { throw new Error(`the multiplexer sent an unreadable answer (HTTP ${r.status})`); }
+  if (!r.ok) throw new Error(j && j.error ? j.error : `HTTP ${r.status}`);
+  return j;
+}
+const why = (e) => e instanceof TypeError ? "can't reach the multiplexer (is it running?)" : e.message;
+
+function matrix() {
+  const v = S.validation, clients = v.clients;
+  const res = new Map(v.results.map((r) => [`${r.modem}|${r.client}`, r]));
+  const notes = [];
+  const rows = S.modems.map((e) => {
+    const m = e.modem ?? e;
+    const cells = clients.map((c) => {
+      const r = res.get(`${m.id}|${c.id}`);
+      const st = r ? r.status : "untested";
+      const tip = r ? [
+        r.modem_version && `${m.name} ${r.modem_version}`, r.client_version && `${c.name} ${r.client_version}`,
+        r.mux_version && `Modem Multiplexer ${r.mux_version}`, r.date && `Tested ${r.date}`, r.notes,
+      ].filter(Boolean).join("\n") : "";
+      let mark = "";
+      if (r && r.notes) { notes.push(`<li><b>${esc(m.name)} with ${esc(c.name)}:</b> ${esc(r.notes)}</li>`); mark = `<sup>${notes.length}</sup>`; }
+      return `<td><span class="st ${esc(st)}" title="${esc(tip)}">${esc(STATUS[st] || st)}</span>${mark}</td>`;
+    }).join("");
+    return `<tr><td><b>${esc(m.name)}</b>${e.origin === "added" ? ' <span class="tag added">yours</span>' : ""}</td>${cells}</tr>`;
+  }).join("");
+  document.getElementById("matrix").innerHTML =
+    `<table><thead><tr><th>Modem</th>${clients.map((c) => `<th>${esc(c.name)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+  document.getElementById("legend").innerHTML = Object.keys(STATUS).map((k) => `<span class="st ${k}">${STATUS[k]}</span>`).join("");
+  const n = document.getElementById("notes");
+  n.innerHTML = notes.join(""); n.hidden = !notes.length;
+}
+
+function lines(a) { return (a || []).join("\n"); }
+function split(s) { return s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean); }
+
+function form(m, isNew) {
+  const drv = DRIVERS.map(([v, l]) => `<option value="${v}"${m.driver === v ? " selected" : ""}>${esc(l)}</option>`).join("");
+  return `<form class="edit" data-new="${isNew ? 1 : ""}">
+    <label class="f">Name <span class="hint">as the configuration page and the wizard show it</span><input name="name" value="${esc(m.name)}" required></label>
+    <label class="f">Id <span class="hint">short, lowercase letters, digits and dashes; can't be changed later</span><input name="id" class="mono" value="${esc(m.id)}" ${isNew ? "" : "readonly"} required pattern="[a-z0-9-]{1,40}"></label>
+    <label class="f">Driver <span class="hint">how the multiplexer talks to it; a new modem usually needs "Other modem with VARA's interface"</span><select name="driver">${drv}</select></label>
+    <label class="f">Program names <span class="hint">one a line, in order of preference, e.g. VARA.exe</span><textarea name="exe">${esc(lines(m.exe))}</textarea></label>
+    <label class="f">Search paths <span class="hint">one folder a line; %NAME% is an environment variable, and a path ending in \\* means every folder inside it. Leave empty for the default folders: ${esc(S.default_search.join("; "))}</span><textarea name="search">${esc(lines(m.search))}</textarea></label>
+    <label class="f">Home page <span class="hint">optional</span><input name="homepage" value="${esc(m.homepage || "")}"></label>
+    <div class="btns"><button class="primary" type="submit">Save</button><button type="button" data-act="cancel">Cancel</button></div>
+    <div class="error" role="alert" hidden></div>
+  </form>`;
+}
+
+function card(e) {
+  const m = e.modem ?? e, drv = (DRIVERS.find((d) => d[0] === m.driver) || [m.driver, m.driver])[1];
+  if (editing === m.id) return `<div class="modem" data-id="${esc(m.id)}"><div class="head"><b>Edit ${esc(m.name)}</b></div>${form(m, false)}</div>`;
+  const btns = editable ? `<div class="btns"><button data-act="edit">Edit</button>${e.origin === "edited" ? '<button data-act="reset" title="Drop your changes and use the published entry again">Reset to published</button>' : ""}<button data-act="remove">${e.origin === "added" ? "Delete" : "Hide"}</button></div>` : "";
+  return `<div class="modem" data-id="${esc(m.id)}">
+    <div class="head"><b>${esc(m.name)}</b><span class="tag">${esc(m.id)}</span>${ORIGIN[e.origin] ? `<span class="tag ${e.origin}">${ORIGIN[e.origin]}</span>` : ""}</div>
+    <div class="kv"><span>Driver</span><span>${esc(drv)}</span>
+      <span>Program names</span><span class="v">${esc(m.exe.join(", "))}</span>
+      <span>Search paths</span><span class="v">${m.search && m.search.length ? m.search.map(esc).join("<br>") : `<i style="font-family:inherit;color:var(--text-3)">the default folders</i>`}</span>
+      ${m.homepage ? `<span>Home page</span><span class="v"><a href="${esc(m.homepage)}" target="_blank" rel="noopener">${esc(m.homepage)}</a></span>` : ""}
+      ${m.settings ? `<span>Its settings</span><span class="v">${esc(m.settings.file)}<br><i style="font-family:inherit;color:var(--text-3)">the configuration page can set its ${esc(m.settings.values.map((v) => v.key.join(".")).join(", "))}</i></span>` : ""}
+    </div>${btns}</div>`;
+}
+
+function catalog() {
+  document.getElementById("ro-hint").textContent = editable
+    ? "Your changes are kept in your own file, so an update never overwrites them."
+    : "It can be changed only on the PC running the multiplexer.";
+  let html = S.modems.map(card).join("");
+  if (editing === "") html += `<div class="modem" data-id=""><div class="head"><b>Add a modem</b></div>${form({ id: "", name: "", driver: "generic-vara", exe: [], search: [] }, true)}</div>`;
+  document.getElementById("catalog").innerHTML = html;
+  document.getElementById("add-row").hidden = !editable || editing !== null;
+  document.getElementById("hidden-list").innerHTML = editable && S.hidden.length
+    ? `<p style="margin-top:14px">Hidden: ${S.hidden.map((m) => `${esc(m.name)} <button data-show="${esc(m.id)}">Show again</button>`).join(" ")}</p>` : "";
+  const ce = document.getElementById("cat-err");
+  ce.hidden = !S.local_problem;
+  ce.textContent = S.local_problem ? `Your catalog file can't be read, so your changes aren't shown: ${S.local_problem}` : "";
+}
+
+function sources() {
+  const one = (what, s) => `${what}: ${s.from === "downloaded" ? "downloaded" : "built in"}, updated ${esc(s.updated)}${s.problem ? ` <span style="color:var(--warn)">(the downloaded copy can't be used: ${esc(s.problem)})</span>` : ""}`;
+  document.getElementById("sources").innerHTML = `${one("Modem catalog", S.catalog)}<br>${one("Validation list", S.validation_source)}`
+    + (S.local_file ? `<br>Your changes: <span class="mono">${esc(S.local_file)}</span>` : "");
+  document.getElementById("update-row").hidden = !editable;
+}
+
+function render() { matrix(); catalog(); sources(); }
+function take(j) { S = j.state; editable = !!j.editable; render(); }
+
+document.getElementById("catalog").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button"); if (!b) return;
+  const id = b.closest(".modem").dataset.id, act = b.dataset.act;
+  const errBox = document.getElementById("cat-err");
+  if (act === "edit") { editing = id; catalog(); return; }
+  if (act === "cancel") { editing = null; catalog(); return; }
+  if (act === "remove" || act === "reset") {
+    b.disabled = true;
+    try { take(await post(`/api/catalog/modem/${encodeURIComponent(id)}/${act}`)); errBox.hidden = true; }
+    catch (e) { errBox.textContent = `Can't ${act === "reset" ? "reset" : "remove"} ${id}: ${why(e)}`; errBox.hidden = false; b.disabled = false; }
+  }
+});
+document.getElementById("catalog").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, errBox = f.querySelector(".error"), save = f.querySelector("button[type=submit]");
+  // Not f.id / f.name: those are the form's own attributes.
+  const g = (n) => f.elements.namedItem(n).value;
+  const m = { id: g("id").trim(), name: g("name").trim(), driver: g("driver"), exe: split(g("exe")), search: split(g("search")), homepage: g("homepage").trim() || null };
+  // The form has no field for where the modem keeps its settings: keep what the entry has.
+  const was = f.dataset.new ? null : S.modems.find((e) => (e.modem ?? e).id === m.id);
+  if (was && (was.modem ?? was).settings) m.settings = (was.modem ?? was).settings;
+  if (f.dataset.new && S.modems.some((e) => (e.modem ?? e).id === m.id)) { errBox.textContent = `There is already a modem with the id "${m.id}".`; errBox.hidden = false; return; }
+  save.disabled = true;
+  try { const j = await post("/api/catalog/modem", m); editing = null; take(j); }
+  catch (e) { errBox.textContent = `Can't save: ${why(e)}`; errBox.hidden = false; save.disabled = false; }
+});
+document.getElementById("hidden-list").addEventListener("click", async (ev) => {
+  const id = ev.target.dataset && ev.target.dataset.show; if (!id) return;
+  try { take(await post(`/api/catalog/modem/${encodeURIComponent(id)}/reset`)); } catch (e) { const x = document.getElementById("cat-err"); x.textContent = why(e); x.hidden = false; }
+});
+document.getElementById("add").addEventListener("click", () => { editing = ""; catalog(); });
+document.getElementById("update").addEventListener("click", async (ev) => {
+  const b = ev.target, ok = document.getElementById("update-ok"), bad = document.getElementById("update-err");
+  ok.hidden = bad.hidden = true; b.disabled = true; b.textContent = "Checking…";
+  try { const j = await post("/api/catalog/update"); take(j); ok.textContent = `${j.update.modems}\n${j.update.validation}`; ok.hidden = false; }
+  catch (e) { bad.textContent = `Can't check for updates: ${why(e)}`; bad.hidden = false; }
+  finally { b.disabled = false; b.textContent = "Check for updates"; }
+});
+function buildHtml(s) {
+  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
+  const link = c !== "unknown"
+    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
+    : "unknown";
+  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
+}
+(async () => {
+  try { take(await (await fetch("/api/catalog", { cache: "no-store" })).json()); }
+  catch (e) { document.getElementById("matrix").textContent = `Can't read the modem catalog: ${why(e)}`; }
+  try { document.getElementById("build").innerHTML = buildHtml(await (await fetch("/api/status", { cache: "no-store" })).json()); } catch {}
+})();
+(() => {
+  const bar = document.querySelector(".bottom");
+  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

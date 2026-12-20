@@ -1,0 +1,120 @@
+name: Bug report
+description: Something in the Modem Multiplexer didn't work as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing the Modem Multiplexer. This is a beta looked after by one person, so a
+        clear report with the log is the fastest way to a fix.
+
+        **Before you send logs, look through them.** The traffic log records the callsigns you
+        worked and the text of your messages. Remove anything you don't want to share.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you report
+      options:
+        - label: I checked the known issues in the user guide (section 10) and this isn't one of them.
+          required: true
+        - label: I'm testing peer-to-peer, away from Winlink RMS gateway and ACDS sub-bands, as ARSFI asks.
+          required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For example, "N1CALL called me on Data2G; VarAC showed the link but no text came through."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: What you did, in order. Say if it happens every time or only sometimes.
+      placeholder: |
+        1. Picked Data2G as the TX modem on the status page
+        2. Called N1CALL from VarAC
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: when
+    attributes:
+      label: When it happened
+      description: Date and time, and say whether it's local time or UTC, so the log lines can be found.
+      placeholder: "2026-12-12 14:44 local"
+    validations:
+      required: true
+
+  - type: input
+    id: mux-version
+    attributes:
+      label: Modem Multiplexer version and commit
+      description: Shown at the bottom of every page.
+      placeholder: "Version 0.1.0 · commit 74c1ab1"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: modems
+    attributes:
+      label: Modems in use
+      options:
+        - label: VARA HF
+        - label: VARA FM
+        - label: Mercury
+        - label: Data2G
+        - label: Other (say which below)
+
+  - type: input
+    id: modem-versions
+    attributes:
+      label: Modem and VarAC versions
+      description: Each modem's version is on the status page; VarAC's is in its About box.
+      placeholder: "VarAC 16.1.8, VARA HF 4.9.3, Data2G 1.0.0-beta1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tx-modem
+    attributes:
+      label: Which modem was the TX modem when it happened?
+      options:
+        - VARA
+        - Mercury
+        - Data2G
+        - Other
+        - Not sure
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output
+      description: The text in the mux's window around that time. Select it, copy it and paste it here.
+      render: text
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Traffic log and configuration
+      description: |
+        Drag in the traffic log for that time, `logs\<callsign>-<time>.jsonl` (zip it if it's large).
+        If the problem is about ports or setup, add your configuration file (`mux.toml`), with
+        anything private removed.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Radio, sound device or Voicemeeter setup, other programs running, screenshots.
