@@ -1,6 +1,6 @@
 [package]
 name = "modem-multiplexer"
-version = "0.1.0"
+version = "0.1.0-beta3"
 edition = "2021"
 description = "TCP multiplexer that lets VarAC use several HF modems (VARA, Mercury, Data2G) at once through VARA's interface"
 license = "MIT"
@@ -21,6 +21,7 @@ toml = "0.8"
 toml_edit = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 [profile.release]
 strip = true

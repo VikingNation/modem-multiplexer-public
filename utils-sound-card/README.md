@@ -9,6 +9,7 @@ PowerShell helpers for the bench's sound system: Windows Audio, Voicemeeter, and
 | `Get-AudioDiagnostics.ps1 [-Hours 24]` | Read-only report: free memory and commit charge, the audio services, which bench programs and audio add-ons are running, every sound endpoint and driver, Windows Audio crashes, application hangs, warnings around the latest crash, low-memory warnings, clock jumps (sleep or wrong date). Start here. |
 | `Stop-ElgatoAudio.ps1` | Closes Elgato's watcher, then its audio server (the watcher restarts the server otherwise). Elgato crashed in `WindowsAudioRouterApi.dll` alongside the Windows Audio hangs. Run before a bench session. |
 | `Repair-WindowsAudio.ps1 [-Restart]` | Starts Audio Endpoint Builder and Windows Audio if they are stopped (`-Restart` restarts Windows Audio even if running). Needs an Administrator PowerShell. Afterwards: Voicemeeter > Menu > Restart Audio Engine, then restart VARA and Mercury. |
+| `Reset-BenchSoundDevices.ps1 [-Modem Aether,Data2G,Mercury]` | Blanks the saved sound devices in Aether's `station.toml` files (every radio), Data2G's `.conf` files and both `mercury.ini`, with dated backups. Close the modems first; Mercury needs Administrator. For when a modem starting with a Voicemeeter device saved hangs Windows Audio (Aether 0.3.0-beta.18, 2026-12-19). |
 
 Mercury's sound device reset is `..\mercury-snd-reset.ps1` (Administrator, Mercury closed).
 

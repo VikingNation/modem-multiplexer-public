@@ -3,6 +3,12 @@
 //! own settings files (VARA.ini, mercury.ini; Data2G gets a settings file per callsign, a copy
 //! of its data2g.conf, given with --config) and adds the station to the mux's file. Every file
 //! it changes is backed up first.
+//!
+//! Other modems come from the modem catalog (docs/08): any `generic-vara` modem there can be
+//! picked, and its ports and callsign are written as its catalog entry says (`modemsettings.rs`,
+//! the same as Set its ports on the configuration page). A modem that serves several callsigns
+//! with a settings file each (Aether's radios) gets a file no other callsign of the
+//! configuration holds.
 
 use std::collections::HashSet;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -62,6 +68,13 @@ pub struct WizardModem {
     pub program: String,
     #[serde(default)]
     pub start_with_mux: bool,
+    /// A modem from the catalog (driver generic-vara), by its id.
+    #[serde(default)]
+    pub catalog_id: Option<String>,
+    /// For a catalog modem: the settings file the user picked (an Aether radio's). Empty: the
+    /// wizard picks one.
+    #[serde(default)]
+    pub settings_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,6 +112,23 @@ pub struct PlanModem {
     pub note: Option<String>,
     /// `file` is new: made from this one (Data2G's usual settings), with `changes`.
     pub copy_from: Option<String>,
+    /// A modem from the catalog, by its id.
+    pub catalog_id: Option<String>,
+    /// A catalog modem's settings file, when it isn't the catalog's usual one (saved in the
+    /// mux's file as the modem's `settings_file`).
+    pub settings_file: Option<String>,
+    /// A catalog modem's settings files found (its usual one and those of the same name below
+    /// it, such as Aether's radios), to pick from.
+    pub choices: Vec<FileChoice>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileChoice {
+    pub file: String,
+    /// The callsign the file holds now.
+    pub call: Option<String>,
+    /// Another station of the configuration whose file it is.
+    pub taken_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,6 +155,16 @@ pub fn port_in_use(p: u16) -> bool {
     TcpListener::bind(any).is_err()
         || TcpListener::bind(lo).is_err()
         || TcpStream::connect_timeout(&lo, Duration::from_millis(100)).is_ok()
+}
+
+/// Ports for one more modem, the way the wizard picks them: a command port from 18300 in steps of
+/// 100 (its data port, command + 1, free too), and a KISS port from 18100. `used`: the ports the
+/// configuration (as edited on the page) already gives out.
+pub fn free_modem_ports(used: &HashSet<u16>, in_use: &dyn Fn(u16) -> bool) -> Option<(u16, u16)> {
+    let free = |p: u16| !used.contains(&p) && !in_use(p);
+    let cmd = (0..100u16).map(|i| 18300 + 100 * i).find(|&c| free(c) && free(c + 1))?;
+    let kiss = (0..200u16).map(|i| 18100 + i).find(|&k| k != cmd && k != cmd + 1 && free(k))?;
+    Some((cmd, kiss))
 }
 
 /// The ports the file's stations use (VarAC's and the modems'), and the status page's.
@@ -245,13 +285,27 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
     if req.modems.is_empty() {
         bail!("pick at least one modem");
     }
+    // The catalog modems picked, from the catalog in use (with the user's own changes).
+    let catalog: Vec<crate::catalog::CatalogModem> = if req.modems.iter().any(|m| m.catalog_id.is_some()) {
+        crate::catalog::state(base).modems.into_iter().map(|e| e.modem).collect()
+    } else {
+        Vec::new()
+    };
+    let entry = |m: &WizardModem| m.catalog_id.as_deref().and_then(|id| catalog.iter().find(|e| e.id == id));
     let mut kinds = HashSet::new();
     for m in &req.modems {
-        if !matches!(m.kind, ModemType::Vara | ModemType::Mercury | ModemType::Data2g) {
-            bail!("the wizard sets up VARA, Mercury and Data2G");
-        }
-        let label = type_label(m.kind);
-        if !kinds.insert(label) {
+        let label = match &m.catalog_id {
+            Some(id) => {
+                let e = entry(m).with_context(|| format!("{id} isn't a modem in the catalog"))?;
+                if e.driver != ModemType::GenericVara {
+                    bail!("{}: the wizard sets it up as VARA, Mercury or Data2G", e.name);
+                }
+                e.name.clone()
+            }
+            None if matches!(m.kind, ModemType::Vara | ModemType::Mercury | ModemType::Data2g) => type_label(m.kind).to_string(),
+            None => bail!("the wizard sets up VARA, Mercury, Data2G and the modems in the catalog"),
+        };
+        if !kinds.insert(label.to_lowercase()) {
             bail!("one {label} per callsign");
         }
         let p = m.program.trim();
@@ -268,8 +322,9 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
     }
     let old = cfg.stations.iter().find(|s| s.name.eq_ignore_ascii_case(&call));
     // A program folder serves one station: another station's copy can't be moved. Not Data2G:
-    // each callsign has its own settings file (--config), so one copy serves them all.
-    for m in req.modems.iter().filter(|m| m.kind != ModemType::Data2g) {
+    // each callsign has its own settings file (--config), so one copy serves them all. Nor a
+    // catalog modem marked shared (Aether: a radio for each callsign).
+    for m in req.modems.iter().filter(|m| m.kind != ModemType::Data2g && !entry(m).is_some_and(|e| e.shared)) {
         for st in cfg.stations.iter().filter(|s| Some(s.name.as_str()) != old.map(|o| o.name.as_str())) {
             if let Some(o) = st.modems.iter().find(|o| o.program.as_deref().is_some_and(|p| same_path(p, &m.program))) {
                 bail!(
@@ -314,9 +369,10 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
 
     let mut modems = Vec::new();
     for m in &req.modems {
-        let name = type_label(m.kind).to_string();
+        let cat = entry(m);
+        let name = cat.map_or_else(|| type_label(m.kind).to_string(), |e| e.name.clone());
         let program = m.program.trim().to_string();
-        let prev = old.and_then(|s| s.modems.iter().find(|o| o.kind == m.kind));
+        let prev = old.and_then(|s| s.modems.iter().find(|o| if cat.is_some() { o.name.eq_ignore_ascii_case(&name) } else { o.kind == m.kind }));
         let cmd = match prev {
             Some(p) => p.cmd_port,
             None => (0..100u16)
@@ -344,7 +400,19 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
             manual: None,
             note: None,
             copy_from: None,
+            catalog_id: None,
+            settings_file: None,
+            choices: Vec::new(),
         };
+        if let Some(e) = cat {
+            pm.kind = e.driver;
+            pm.catalog_id = Some(e.id.clone());
+            let chosen = m.settings_file.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+            let chosen = chosen.or_else(|| prev.and_then(|p| p.settings_file.clone()));
+            plan_catalog(&mut pm, e, &call, chosen.as_deref(), &cfg, old.map(|s| s.name.as_str()));
+            modems.push(pm);
+            continue;
+        }
         let kind = m.kind;
         // Data2G: a settings file of its own per callsign, beside Data2G's usual data2g.conf,
         // given with --config when the mux starts it. A new one starts as a copy of that file.
@@ -356,8 +424,8 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
                 if !own.is_file() {
                     copy_from = Some(base);
                 }
-                // The ports on the command line too: they win over whatever is saved later.
-                pm.args = format!("--config \"{}\" --command-port {cmd} --kiss-port {kiss}", own.display());
+                // The ports go in the file only, as for VARA and Mercury.
+                pm.args = format!("--config \"{}\"", own.display());
                 let stem = Path::new(&program).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
                 if stem.contains("web") {
                     // data2g-web's own page is on 8400 unless told otherwise.
@@ -445,6 +513,135 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
         exists: old.is_some(), varac_cmd_port: vc, varac_data_port: vc + 1, varac_kiss_port: vk, modems })
 }
 
+/// The modem's programs (by file name) are those of a catalog entry.
+fn is_entry_program(e: &crate::catalog::CatalogModem, program: &str) -> bool {
+    let name = Path::new(program.trim()).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    e.exe.iter().any(|x| x.to_lowercase() == name)
+}
+
+fn norm_path(p: &str) -> String {
+    p.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase()
+}
+
+/// A catalog modem's part of the plan: which settings file (`chosen`, else one no other station
+/// of `cfg` holds) and what writing its ports and callsign there would change.
+fn plan_catalog(pm: &mut PlanModem, e: &crate::catalog::CatalogModem, call: &str, chosen: Option<&str>, cfg: &Config, me: Option<&str>) {
+    let name = e.name.clone();
+    let by_hand = format!("in {name}'s own settings: callsign {call}, command port {}, data port {}, KISS port {}", pm.cmd_port, pm.data_port, pm.kiss_port);
+    let Some(settings) = &e.settings else {
+        pm.manual = Some(format!("The catalog doesn't say where {name} keeps its settings: set them {by_hand}."));
+        return;
+    };
+    let var = &crate::catalog::env_var;
+    let program = Path::new(&pm.program);
+    let usual = match crate::modemsettings::file_for(settings, program, &pm.args, var) {
+        Ok(f) => f,
+        Err(err) => {
+            pm.manual = Some(format!("{err:#}. Set them {by_hand}."));
+            return;
+        }
+    };
+    // Whose each file is: another station's modem of this kind names it (or uses the usual one),
+    // or it holds another station's callsign.
+    let others: Vec<&crate::config::StationCfg> = cfg.stations.iter().filter(|s| Some(s.name.as_str()) != me).collect();
+    let mut owner = std::collections::HashMap::new();
+    for st in &others {
+        for o in st.modems.iter().filter(|o| o.program.as_deref().is_some_and(|p| is_entry_program(e, p))) {
+            let f = match o.settings_file.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+                Some(f) => crate::catalog::expand(f, var),
+                None => usual.display().to_string(),
+            };
+            owner.entry(norm_path(&f)).or_insert_with(|| st.name.clone());
+        }
+    }
+    let taken_by = |f: &Path, held: Option<&str>| -> Option<String> {
+        owner.get(&norm_path(&f.display().to_string())).cloned().or_else(|| {
+            held.and_then(|h| others.iter().find(|s| s.name.eq_ignore_ascii_case(h)).map(|s| s.name.clone()))
+        })
+    };
+    pm.choices = crate::modemsettings::nearby(settings, &usual)
+        .into_iter()
+        .map(|(f, c)| FileChoice { taken_by: taken_by(&f, c.as_deref()), file: f.display().to_string(), call: c })
+        .collect();
+    let file: PathBuf = match chosen {
+        Some(f) => PathBuf::from(crate::catalog::expand(f.trim().trim_matches('"'), var)),
+        None => {
+            let free = |c: &&FileChoice| c.taken_by.is_none();
+            // Files holding this callsign: the newest (an old radio left over may hold it too).
+            let modified = |f: &str| std::fs::metadata(f).and_then(|m| m.modified()).ok();
+            let mine: Vec<&FileChoice> =
+                pm.choices.iter().filter(free).filter(|c| c.call.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(call))).collect();
+            let pick = mine.iter().copied().max_by_key(|c| modified(&c.file));
+            if let (true, Some(p)) = (mine.len() > 1, pick) {
+                let rest: Vec<&str> = mine.iter().filter(|c| c.file != p.file).map(|c| c.file.as_str()).collect();
+                pm.note = Some(format!(
+                    "{} also hold{} {call}: the newest file is picked. If {name} runs {call} from another of them (in Aether, the radio set up for {call}), pick that one.",
+                    rest.join(", "),
+                    if rest.len() == 1 { "s" } else { "" }
+                ));
+            }
+            let pick = pick.or_else(|| pm.choices.iter().filter(free).find(|c| same_path(&c.file, &usual.display().to_string())));
+            let pick = pick.or_else(|| pm.choices.iter().find(free));
+            match pick {
+                Some(c) => PathBuf::from(&c.file),
+                None if pm.choices.is_empty() => usual.clone(),
+                None => {
+                    let list: Vec<String> = pm.choices.iter().map(|c| format!("{} ({})", c.file, c.taken_by.as_deref().unwrap_or("?"))).collect();
+                    pm.manual = Some(format!(
+                        "Every {name} settings file here is another callsign's: {}. {} needs its own: in {name}, add one for {call} (in Aether: Setup, add a radio), close {name}, then press Check again.",
+                        list.join(", "),
+                        call
+                    ));
+                    return;
+                }
+            }
+        }
+    };
+    pm.file = Some(file.display().to_string());
+    if !same_path(&file.display().to_string(), &usual.display().to_string()) {
+        pm.settings_file = Some(file.display().to_string());
+    }
+    let held = std::fs::read_to_string(&file).ok().and_then(|t| crate::modemsettings::current_call(settings, &t));
+    if let Some(h) = taken_by(&file, held.as_deref()) {
+        pm.manual = Some(format!("{} is {h}'s settings file: pick another one for {call}.", file.display()));
+        return;
+    }
+    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: pm.cmd_port, data: pm.data_port, kiss: Some(pm.kiss_port) };
+    let plan = match crate::modemsettings::plan(settings, &file, &ports) {
+        Ok(p) => p,
+        Err(err) => {
+            pm.manual = Some(format!("{err:#}. Or set them {by_hand}."));
+            return;
+        }
+    };
+    pm.changes = plan.changes;
+    if pm.changes.is_empty() {
+        return;
+    }
+    // A running copy would write its own settings over these when it closes.
+    let dir = program.parent().map(Path::to_path_buf).unwrap_or_default();
+    let only = (settings.file.trim() == "{config}").then(|| file.display().to_string());
+    let running = crate::launcher::running_programs(&e.exe.iter().map(|x| dir.join(x)).collect::<Vec<_>>(), only.as_deref());
+    if !running.is_empty() {
+        pm.manual = Some(format!(
+            "{name} is running ({}). Close it and press Check again: it saves its settings when it closes, which would undo the change. Or set them {by_hand}.",
+            running.join(", ")
+        ));
+    }
+}
+
+/// Write a catalog modem's settings as planned (checked again now).
+fn write_catalog(base: &Path, m: &PlanModem, call: &str) -> Result<Option<String>> {
+    let id = m.catalog_id.as_deref().unwrap_or_default();
+    let st = crate::catalog::state(base);
+    let e = st.modems.iter().find(|e| e.modem.id == id).with_context(|| format!("{id} isn't in the catalog"))?;
+    let settings = e.modem.settings.as_ref().context("the catalog doesn't say where it keeps its settings")?;
+    let file = m.file.as_deref().context("no settings file")?;
+    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: m.cmd_port, data: m.data_port, kiss: Some(m.kiss_port) };
+    let plan = crate::modemsettings::plan(settings, Path::new(file), &ports)?;
+    crate::modemsettings::write(&plan)
+}
+
 #[derive(Debug, Serialize)]
 pub struct Applied {
     pub plan: Plan,
@@ -493,6 +690,7 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
                 args: m.args.clone(),
                 start_with_mux,
                 clear_sound_devices: prev.is_some_and(|o| o.clear_sound_devices),
+                settings_file: if m.catalog_id.is_some() { m.settings_file.clone() } else { prev.and_then(|o| o.settings_file.clone()) },
                 fixups: None,
                 own_fixups: false,
             }
@@ -520,7 +718,16 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
     };
     let out = settings::edit(&text, &form)?;
     let mut files = Vec::new();
-    for m in plan.modems.iter().filter(|m| m.manual.is_none() && (!m.changes.is_empty() || m.copy_from.is_some())) {
+    for m in plan.modems.iter().filter(|m| m.manual.is_none() && !m.changes.is_empty() && m.catalog_id.is_some()) {
+        let r = write_catalog(base, m, &plan.callsign);
+        files.push(FileResult {
+            modem: m.name.clone(),
+            file: m.file.clone().unwrap_or_default(),
+            backup: r.as_ref().ok().cloned().flatten(),
+            error: r.err().map(|e| format!("{e:#}")),
+        });
+    }
+    for m in plan.modems.iter().filter(|m| m.catalog_id.is_none() && m.manual.is_none() && (!m.changes.is_empty() || m.copy_from.is_some())) {
         let Some(file) = &m.file else { continue };
         let section = ini_section(m.kind);
         let want: Vec<(&str, String)> = m.changes.iter().map(|c| (c.key.as_str(), c.new.clone())).collect();
@@ -628,54 +835,35 @@ pub struct Found {
     pub path: String,
     /// The station and modem that use it already, if any.
     pub used_by: Option<String>,
+    /// The modem in the catalog, and its name there.
+    pub catalog_id: String,
+    pub name: String,
 }
 
-/// Modem programs installed in the usual places: the folders in C:\, Program Files and
-/// Program Files (x86), and the user's Programs folder, one level down.
+/// Modem programs on this PC, found with the modem catalog (docs/08): each modem's program
+/// names in its search folders (by default the folders in C:\, Program Files and Program Files
+/// (x86), and the user's Programs folder, one level down).
 pub fn find_programs(cfg_path: &Path) -> Vec<Found> {
-    const NAMES: [(&str, ModemType); 5] = [
-        ("VARA.exe", ModemType::Vara),
-        ("VARAFM.exe", ModemType::Vara),
-        ("mercury-ui.exe", ModemType::Mercury),
-        ("data2g-gui.exe", ModemType::Data2g),
-        ("data2g-web.exe", ModemType::Data2g),
-    ];
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if cfg!(windows) {
-        roots.push(PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()))));
-    }
-    for v in ["ProgramFiles", "ProgramFiles(x86)"] {
-        roots.extend(std::env::var_os(v).map(PathBuf::from));
-    }
-    roots.extend(std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs")));
+    found_from(crate::catalog::find_installed(cfg_path), cfg_path)
+}
+
+fn found_from(hits: Vec<crate::catalog::Hit>, cfg_path: &Path) -> Vec<Found> {
     let cfg = Config::load(cfg_path).ok();
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    for root in roots {
-        let Ok(dirs) = std::fs::read_dir(&root) else { continue };
-        for d in dirs.flatten().filter(|d| d.path().is_dir()) {
-            for (name, kind) in NAMES {
-                let mut p = d.path().join(name);
-                // Mercury without its window program: the modem itself.
-                if kind == ModemType::Mercury && !p.is_file() {
-                    p = d.path().join("mercury.exe");
-                }
-                let s = p.display().to_string();
-                if !p.is_file() || !seen.insert(s.to_ascii_lowercase()) {
-                    continue;
-                }
-                let used_by = cfg.as_ref().and_then(|c| {
-                    c.stations.iter().find_map(|st| {
-                        st.modems
-                            .iter()
-                            .find(|m| m.program.as_deref().is_some_and(|q| same_path(q, &s)))
-                            .map(|m| format!("{} {}", st.name, m.name))
-                    })
-                });
-                found.push(Found { kind, path: s, used_by });
-            }
-        }
-    }
+    let mut found: Vec<Found> = hits
+        .into_iter()
+        .map(|h| {
+            let s = h.path.display().to_string();
+            let used_by = cfg.as_ref().and_then(|c| {
+                c.stations.iter().find_map(|st| {
+                    st.modems
+                        .iter()
+                        .find(|m| m.program.as_deref().is_some_and(|q| same_path(q, &s)))
+                        .map(|m| format!("{} {}", st.name, m.name))
+                })
+            });
+            Found { kind: h.driver, path: s, used_by, catalog_id: h.id, name: h.name }
+        })
+        .collect();
     found.sort_by(|a, b| (type_label(a.kind), a.path.to_lowercase()).cmp(&(type_label(b.kind), b.path.to_lowercase())));
     found
 }
@@ -683,6 +871,15 @@ pub fn find_programs(cfg_path: &Path) -> Vec<Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_ports_for_one_more_modem() {
+        let used: HashSet<u16> = [18300, 18301, 18400, 18100].into_iter().collect();
+        assert_eq!(free_modem_ports(&used, &|_| false), Some((18500, 18101)));
+        // 18501 is taken by some other program: 18500 can't be used (its data port).
+        assert_eq!(free_modem_ports(&used, &|p| p == 18501 || p == 18101), Some((18600, 18102)));
+        assert_eq!(free_modem_ports(&HashSet::new(), &|_| true), None);
+    }
 
     #[test]
     fn callsigns() {
@@ -758,9 +955,9 @@ mod tests {
             callsign: "n2call".into(),
             file: cfg.display().to_string(),
             modems: vec![
-                WizardModem { kind: ModemType::Vara, program: vara.display().to_string(), start_with_mux: true },
-                WizardModem { kind: ModemType::Mercury, program: merc.display().to_string(), start_with_mux: false },
-                WizardModem { kind: ModemType::Data2g, program: d2g.display().to_string(), start_with_mux: true },
+                WizardModem { kind: ModemType::Vara, program: vara.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None },
+                WizardModem { kind: ModemType::Mercury, program: merc.display().to_string(), start_with_mux: false, catalog_id: None, settings_file: None },
+                WizardModem { kind: ModemType::Data2g, program: d2g.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None },
             ],
             replace: false,
         };
@@ -773,7 +970,7 @@ mod tests {
         assert_eq!(ports, vec![(18500, 18101), (18600, 18102), (18700, 18103)]);
         // Data2G: its own settings file for the callsign, beside D2G's data2g.conf, a copy of it.
         let own = dir.join("D2G").join("data2g-N2CALL-modem-mux.conf");
-        let d2g_args = format!("--config \"{}\" --command-port 18700 --kiss-port 18103 --web-port 8480", own.display());
+        let d2g_args = format!("--config \"{}\" --web-port 8480", own.display());
         assert_eq!(plan.modems[2].args, d2g_args);
         assert_eq!(plan.modems[1].changes.len(), 2, "{:?}", plan.modems[1].changes);
         assert_eq!(plan.modems[2].changes.len(), 3, "{:?}", plan.modems[2].changes);
@@ -839,6 +1036,81 @@ mod tests {
             let r = WizardReq { file: bad.into(), ..d2.clone() };
             assert!(plan_with(&cfg, &r, &busy).is_err(), "{bad}");
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A catalog modem shared by callsigns, with a settings file each (like Aether's radios):
+    /// the wizard picks the file no other station holds, writes it, and saves it in the station.
+    #[test]
+    fn catalog_modem_with_a_settings_file_per_callsign() {
+        let dir = std::env::temp_dir().join(format!("mux-wiz-cat-{}", std::process::id()));
+        let radios = dir.join("Radio");
+        std::fs::create_dir_all(radios.join("radios").join("3")).unwrap();
+        let exe = radios.join("radio.exe");
+        std::fs::write(&exe, "").unwrap();
+        let first = radios.join("station.toml");
+        let third = radios.join("radios").join("3").join("station.toml");
+        std::fs::write(&first, "callsign = \"N0CALL\"\n\n[host]\nbind = \"127.0.0.1:18300\"\n").unwrap();
+        std::fs::write(&third, "callsign = \"NOCALL\"\n\n[host]\nbind = \"127.0.0.1:8310\"\n").unwrap();
+        // The test's own catalog entry (not the real Aether's, whose file is in %APPDATA%).
+        std::fs::write(
+            dir.join("modems.local.json"),
+            r#"{ "schema": 1, "modems": [ { "id": "radio", "name": "Radio", "driver": "generic-vara", "exe": ["radio.exe"], "shared": true,
+                 "settings": { "file": "station.toml", "format": "toml", "values": [
+                   { "key": ["callsign"], "value": "{call}" }, { "key": ["host", "bind"], "value": "127.0.0.1:{cmd}" },
+                   { "key": ["kiss", "bind"], "value": "127.0.0.1:{kiss}", "when": "kiss" } ] } } ] }"#,
+        )
+        .unwrap();
+        let cfg = dir.join("mux.toml");
+        std::fs::write(
+            &cfg,
+            format!(
+                "[web]\nlisten = \"127.0.0.1:8088\"\n\n[[station]]\nname = \"N0CALL\"\nlisten_cmd_port = 8300\nlisten_kiss_port = 8100\n\n  [[station.modem]]\n  name = \"Radio\"\n  type = \"generic-vara\"\n  cmd_port = 18300\n  kiss_port = 18100\n  program = '{}'\n",
+                exe.display()
+            ),
+        )
+        .unwrap();
+        let modem = WizardModem {
+            kind: ModemType::GenericVara,
+            program: exe.display().to_string(),
+            start_with_mux: false,
+            catalog_id: Some("radio".into()),
+            settings_file: None,
+        };
+        let req = WizardReq { callsign: "N1CALL".into(), file: cfg.display().to_string(), modems: vec![modem.clone()], replace: false };
+        let free = |_: u16| false;
+        let plan = plan_with(&cfg, &req, &free).unwrap();
+        let m = &plan.modems[0];
+        assert!(m.manual.is_none(), "{m:?}");
+        assert_eq!((m.name.as_str(), m.cmd_port, m.kiss_port), ("Radio", 18400, 18101));
+        assert_eq!(m.file.as_deref(), Some(third.display().to_string().as_str()), "N0CALL's file is skipped");
+        assert_eq!(m.settings_file, m.file);
+        assert_eq!(m.choices.len(), 2);
+        assert_eq!(m.choices[0].taken_by.as_deref(), Some("N0CALL"));
+        assert!(m.changes.iter().any(|c| c.key == "callsign" && c.new == "\"N1CALL\""), "{:?}", m.changes);
+
+        // N0CALL's own file, picked: refused.
+        let mine = WizardReq { modems: vec![WizardModem { settings_file: Some(first.display().to_string()), ..modem.clone() }], ..req.clone() };
+        let p = plan_with(&cfg, &mine, &free).unwrap();
+        assert!(p.modems[0].manual.as_deref().unwrap().contains("N0CALL's"), "{:?}", p.modems[0].manual);
+
+        let done = apply_with(&cfg, &req, "127.0.0.1:8088", &free).unwrap();
+        assert!(done.files.len() == 1 && done.files[0].error.is_none() && done.files[0].backup.is_some(), "{:?}", done.files);
+        let t = std::fs::read_to_string(&third).unwrap();
+        assert!(t.contains("callsign = \"N1CALL\"") && t.contains("bind = \"127.0.0.1:18400\"") && t.contains("bind = \"127.0.0.1:18101\""), "{t}");
+        assert!(std::fs::read_to_string(&first).unwrap().contains("N0CALL"), "N0CALL's file not touched");
+        let c = Config::load(&cfg).unwrap();
+        let st = c.stations.iter().find(|s| s.name == "N1CALL").unwrap();
+        assert_eq!(st.modems[0].kind, ModemType::GenericVara);
+        assert_eq!(st.modems[0].settings_file.as_deref(), Some(third.display().to_string().as_str()));
+
+        // A third callsign: both files are taken, so it is told to add one.
+        let w = WizardReq { callsign: "W1AW".into(), ..req.clone() };
+        let p = plan_with(&cfg, &w, &free).unwrap();
+        assert!(p.modems[0].manual.as_deref().unwrap().contains("add one for W1AW"), "{:?}", p.modems[0].manual);
+        // Not a catalog modem: refused.
+        let bad = WizardReq { modems: vec![WizardModem { catalog_id: Some("nope".into()), ..modem }], ..req };
+        assert!(plan_with(&cfg, &bad, &free).unwrap_err().to_string().contains("isn't a modem in the catalog"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -8,7 +8,7 @@
 //! running.
 
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -237,6 +237,41 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($want -co
         .collect()
 }
 
+/// Which of these programs are running now (their paths, as found). With `arg`, only those
+/// whose command line has it (a Data2G started with this callsign's `--config` file).
+#[cfg(windows)]
+pub fn running_programs(paths: &[PathBuf], arg: Option<&str>) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
+    const PS: &str = r#"
+$want = $env:MUX_PATHS -split '\|'
+Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($want -contains $_.ExecutablePath) } |
+  ForEach-Object { "$($_.ExecutablePath)`t$($_.CommandLine)" }
+"#;
+    let list: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    let Ok(out) = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", PS])
+        .env("MUX_PATHS", list.join("|"))
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+    else {
+        return Vec::new();
+    };
+    let arg = arg.map(|a| a.to_lowercase());
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (path, cmdline) = l.trim().split_once('\t').unwrap_or((l.trim(), ""));
+            let wanted = arg.as_ref().is_none_or(|a| cmdline.to_lowercase().contains(a.as_str()));
+            (wanted && !path.is_empty()).then(|| path.to_string())
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn running_programs(_paths: &[PathBuf], _arg: Option<&str>) -> Vec<String> {
+    Vec::new()
+}
+
 #[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
     use std::os::windows::process::CommandExt;
@@ -361,16 +396,7 @@ async fn answers(host: &str, port: u16) -> bool {
 
 /// The file given with `--config FILE` (or `--config=FILE`) in a program's arguments, quotes
 /// taken off.
-fn config_arg(args: &str) -> Option<String> {
-    let rest = args.split_once("--config")?.1;
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
-    if let Some(q) = rest.strip_prefix('"') {
-        q.split_once('"').map(|(f, _)| f.to_string())
-    } else {
-        rest.split_whitespace().next().map(str::to_string)
-    }
-    .filter(|f| !f.is_empty())
-}
+use crate::modemsettings::config_arg;
 
 /// Take the `input_device=` and `output_device=` lines out of a Data2G settings file. True if
 /// any were there. A missing file is left alone.
@@ -678,6 +704,7 @@ mod tests {
             args: args.into(),
             start_with_mux: true,
             clear_sound_devices: false,
+            settings_file: None,
             fixups: None,
         };
         Station {

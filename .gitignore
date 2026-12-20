@@ -22,3 +22,7 @@ captures/
 *.tx.json.tmp
 utils-sound-card/NoiseGenerator.settings.json
 utils-sound-card/NoiseGenerator.log.csv
+# the user's own modem catalog changes, and catalog files downloaded by Check for updates (docs/08)
+modems.local.json
+modems.downloaded.json
+validation.downloaded.json

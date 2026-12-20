@@ -14,8 +14,8 @@
 # session; the choice is saved in mux.multi.tx.json and wins over tx_modem below):
 #   curl -X POST -H "X-Mux: 1" http://127.0.0.1:8088/api/instances/N0CALL/tx/Data2G
 #
-# Ports: VARA keeps the ports it had on the VARA bench. Data2G gets its own through its
-# per-callsign settings file and the --command-port / --kiss-port arguments below.
+# Ports: VARA keeps the ports it had on the VARA bench. Data2G gets its own in its
+# per-callsign settings file, named with --config in the arguments below.
 # Audio: each station's receive bus feeds both its modems, and both play into its transmit strip.
 # (The VARA + Mercury version of this file is tests/fixtures/multi-vara-mercury.toml.)
 
@@ -71,7 +71,7 @@ start_with_mux = false
   cmd_port = 18500
   kiss_port = 18102
   program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --command-port 18500 --kiss-port 18102'
+  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf"'
   start_with_mux = false
 
 [[station]]
@@ -96,5 +96,5 @@ start_with_mux = false
   cmd_port = 18600
   kiss_port = 18103
   program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N1CALL-modem-mux.conf" --command-port 18600 --kiss-port 18103'
+  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N1CALL-modem-mux.conf"'
   start_with_mux = false

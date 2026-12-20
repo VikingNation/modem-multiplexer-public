@@ -15,9 +15,10 @@
          with none and you pick them in its window. The mux does the same before it starts
          Data2G. By default the sound devices are left alone.
       3. Starts it with the program and arguments from the configuration: the wizard writes
-         --config "<data2g-CALL-modem-mux.conf>" --command-port N --kiss-port N. A modem with
-         no arguments gets them made up the same way (settings file beside Data2G's
-         data2g.conf: next to the program if one is there, else %LOCALAPPDATA%\Data2G).
+         --config "<data2g-CALL-modem-mux.conf>", and the ports are in that file, as VARA's
+         and Mercury's are in theirs. A modem with no arguments gets them made up the same way
+         (settings file beside Data2G's data2g.conf: next to the program if one is there, else
+         %LOCALAPPDATA%\Data2G). It warns if the file's ports aren't the configuration's.
 
     Before starting anything it checks the Windows Audio service and, if it is stopped, starts
     it (one UAC prompt): a Data2G started without the sound system hangs (Not Responding, no
@@ -170,8 +171,21 @@ foreach ($m in $modems) {
         $conf = Join-Path $base "data2g-$($m.station)-modem-mux.conf"
         $argLine = "--config `"$conf`" $argLine".Trim()
     }
-    if ($m.cmd_port -and $argLine -notmatch '--command-port') { $argLine += " --command-port $($m.cmd_port)" }
-    if ($m.kiss_port -and $argLine -notmatch '--kiss-port') { $argLine += " --kiss-port $($m.kiss_port)" }
+    if (Test-Path -LiteralPath $conf) {
+        # The ports are in the settings file: say if they aren't the configuration's.
+        $text = Get-Content -LiteralPath $conf -Raw
+        foreach ($p in @(@('command_port', $m.cmd_port, '--command-port'), @('kiss_port', $m.kiss_port, '--kiss-port'))) {
+            if (-not $p[1] -or $argLine -match [regex]::Escape($p[2])) { continue }
+            $now = if ($text -match "(?m)^\s*$($p[0])\s*=\s*(\d+)") { $Matches[1] } else { '(not set)' }
+            if ($now -ne "$($p[1])") {
+                Write-Warning "${who}: $($p[0]) in $conf is $now, but the configuration says $($p[1]). Use Set Data2G's ports and callsign on the mux's configuration page (with Data2G closed)."
+            }
+        }
+    } else {
+        # No settings file yet: give the ports on the command line, or Data2G uses its defaults.
+        if ($m.cmd_port -and $argLine -notmatch '--command-port') { $argLine += " --command-port $($m.cmd_port)" }
+        if ($m.kiss_port -and $argLine -notmatch '--kiss-port') { $argLine += " --kiss-port $($m.kiss_port)" }
+    }
 
     if ($m.cmd_port -and (Test-Port '127.0.0.1' ([int]$m.cmd_port))) {
         Write-Warning "${who}: something already answers on its command port $($m.cmd_port), so it is running. Not started."

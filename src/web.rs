@@ -5,6 +5,15 @@
 //! About page: GET /about, GET /api/about/{disclaimer,license,notices} (DISCLAIMER.txt, LICENSE,
 //! THIRD-PARTY-NOTICES.txt, read from disk each time).
 //! GET /user-guide.pdf: docs/user-guide.pdf for the About page, read from disk each time.
+//! Band plan page: GET /bandplan (the frequency plan's chart and a table for each band),
+//! GET /bandplan.png, GET /modem-mux-frequency-plan.txt (both built into the program).
+//! Modems page (docs/08): GET /modems, GET /api/catalog (the modem catalog in use, the
+//! validation list, which copies), and from this PC only: POST /api/catalog/modem (save one),
+//! POST /api/catalog/modem/{id}/remove, POST /api/catalog/modem/{id}/reset,
+//! POST /api/catalog/update (Check for updates: the only time the mux downloads anything).
+//! Configuration page's Scan for modems (this PC only): POST /api/config/scan (the catalog's
+//! modems found on this PC), POST /api/config/free-ports (ports for one more modem), POST /api/config/modem-settings (set a
+//! catalog modem's own ports and callsign in its settings file).
 //! Configuration page (phase 4): GET /config, GET /api/config, POST /api/config (save),
 //! POST /api/config/test (Test connection), POST /api/config/browse (file picker),
 //! POST /api/restart (start the mux again from the file), POST /api/config/web (move the
@@ -39,6 +48,8 @@ const INDEX: &str = include_str!("ui/index.html");
 const CONFIG_PAGE: &str = include_str!("ui/config.html");
 const WIZARD_PAGE: &str = include_str!("ui/wizard.html");
 const ABOUT_PAGE: &str = include_str!("ui/about.html");
+const BANDPLAN_PAGE: &str = include_str!("ui/bandplan.html");
+const MODEMS_PAGE: &str = include_str!("ui/modems.html");
 
 /// A modem the mux is running, for "Test connection" (which must not open a second
 /// connection to it).
@@ -116,9 +127,21 @@ pub async fn serve_on(listener: tokio::net::TcpListener, listen: String, ctx: Ar
         .route("/api/shutdown", post(shutdown))
         .route("/api/config/web", post(config_web))
         .route("/api/config/theme", post(config_theme))
+        .route("/api/config/scan", post(config_scan))
+        .route("/api/config/free-ports", post(config_free_ports))
+        .route("/api/config/modem-settings", post(config_modem_settings))
         .route("/wizard", get(wizard_page))
         .route("/about", get(about_page))
         .route("/user-guide.pdf", get(user_guide))
+        .route("/bandplan", get(bandplan_page))
+        .route("/bandplan.png", get(bandplan_png))
+        .route("/modem-mux-frequency-plan.txt", get(bandplan_txt))
+        .route("/modems", get(modems_page))
+        .route("/api/catalog", get(catalog_get))
+        .route("/api/catalog/modem", post(catalog_save))
+        .route("/api/catalog/modem/{id}/remove", post(catalog_remove))
+        .route("/api/catalog/modem/{id}/reset", post(catalog_reset))
+        .route("/api/catalog/update", post(catalog_update))
         .route("/api/about/{which}", get(about_file))
         .route("/api/wizard/find", post(wizard_find))
         .route("/api/wizard/info", get(wizard_info))
@@ -349,6 +372,7 @@ async fn shutdown(
         return err(StatusCode::FORBIDDEN, "only from this PC");
     }
     let close_modems = body.map(|Json(r)| r.close_modems).unwrap_or(false);
+    ctx.hub.set_closing();
     if ctx.requests.send(MuxRequest::Shutdown { close_modems }).is_err() {
         return err(StatusCode::SERVICE_UNAVAILABLE, "the mux is shutting down");
     }
@@ -484,6 +508,259 @@ async fn about_page(State(ctx): St) -> Response {
     page(&ctx, ABOUT_PAGE)
 }
 
+/// Scan for modems: the catalog's modem programs found on this PC (docs/08).
+async fn config_scan(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
+    if !local(&peer) || forged(&headers) {
+        return err(StatusCode::FORBIDDEN, "only from this PC");
+    }
+    let path = ctx.config.clone();
+    match tokio::task::spawn_blocking(move || crate::wizard::find_programs(&path)).await {
+        Ok(found) => ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "programs": found }))).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct FreePortsReq {
+    /// The ports the configuration, as edited on the page, gives out already.
+    #[serde(default)]
+    used: Vec<u16>,
+}
+
+/// Ports for a modem added by Scan for modems, free in the page's configuration and on this PC.
+async fn config_free_ports(
+    State(ctx): St,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<FreePortsReq>,
+) -> Response {
+    if !local(&peer) || forged(&headers) {
+        return err(StatusCode::FORBIDDEN, "only from this PC");
+    }
+    let mut used: std::collections::HashSet<u16> = req.used.into_iter().collect();
+    // The status page's own port.
+    if let Some(p) = ctx.listen.lock().unwrap_or_else(|p| p.into_inner()).rsplit_once(':').and_then(|(_, p)| p.parse().ok()) {
+        used.insert(p);
+    }
+    match tokio::task::spawn_blocking(move || crate::wizard::free_modem_ports(&used, &crate::wizard::port_in_use)).await {
+        Ok(Some((cmd, kiss))) => Json(json!({ "cmd_port": cmd, "kiss_port": kiss })).into_response(),
+        Ok(None) => err(StatusCode::CONFLICT, "no free modem ports from 18300"),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct ModemSettingsReq {
+    /// The catalog modem picked on the page; else the one whose program name matches.
+    #[serde(default)]
+    catalog_id: Option<String>,
+    program: String,
+    /// The modem's Arguments (Data2G's --config names its settings file).
+    #[serde(default)]
+    args: String,
+    /// The callsign (the station's name).
+    call: String,
+    /// The modem's own settings file, if not the catalog's usual one (`settings_file`).
+    #[serde(default)]
+    settings_file: Option<String>,
+    /// Every callsign in the configuration, as the page has it: a file that holds another of
+    /// them is that station's, and isn't written over.
+    #[serde(default)]
+    calls: Vec<String>,
+    cmd_port: u16,
+    #[serde(default)]
+    data_port: Option<u16>,
+    #[serde(default)]
+    kiss_port: Option<u16>,
+    /// false: only say what would change.
+    #[serde(default)]
+    write: bool,
+}
+
+/// A catalog modem's own settings (its ports and callsign), as the configuration page has them:
+/// what would change, or (with write) change them. Refused while the modem is running, since it
+/// would write its own settings over them.
+async fn config_modem_settings(
+    State(ctx): St,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<ModemSettingsReq>,
+) -> Response {
+    if !local(&peer) || forged(&headers) {
+        return err(StatusCode::FORBIDDEN, "only from this PC");
+    }
+    let config = ctx.config.clone();
+    let r = tokio::task::spawn_blocking(move || -> Result<(StatusCode, serde_json::Value), (StatusCode, String)> {
+        let bad = |e: anyhow::Error| (StatusCode::BAD_REQUEST, format!("{e:#}"));
+        let program = std::path::PathBuf::from(req.program.trim().trim_matches('"'));
+        let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if name.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "set the modem's program first".into()));
+        }
+        let st = crate::catalog::state(&config);
+        let entry = match &req.catalog_id {
+            Some(id) => st.modems.iter().find(|e| &e.modem.id == id),
+            None => st.modems.iter().find(|e| e.modem.exe.iter().any(|x| x.to_lowercase() == name)),
+        }
+        .map(|e| e.modem.clone())
+        .ok_or((StatusCode::NOT_FOUND, format!("{name} isn't a modem in the catalog")))?;
+        let Some(settings) = &entry.settings else {
+            return Err((StatusCode::NOT_FOUND, format!("the catalog doesn't say where {} keeps its settings", entry.name)));
+        };
+        let usual = crate::modemsettings::file_for(settings, &program, &req.args, &crate::catalog::env_var).map_err(bad)?;
+        let own = req.settings_file.as_deref().map(|f| f.trim().trim_matches('"')).filter(|f| !f.is_empty());
+        let file = match own {
+            Some(f) => std::path::PathBuf::from(crate::catalog::expand(f, &crate::catalog::env_var)),
+            None => usual.clone(),
+        };
+        let ports = crate::modemsettings::Ports {
+            call: req.call.trim().to_uppercase(),
+            cmd: req.cmd_port,
+            data: req.data_port.unwrap_or(req.cmd_port.saturating_add(1)),
+            kiss: req.kiss_port,
+        };
+        if ports.call.is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "the callsign is empty".into()));
+        }
+        // Files of the same name below the usual one, and whose they are (Aether's radios).
+        let nearby: Vec<serde_json::Value> = crate::modemsettings::nearby(settings, &usual)
+            .into_iter()
+            .map(|(f, call)| json!({ "file": f.display().to_string(), "call": call }))
+            .collect();
+        let plan = match crate::modemsettings::plan(settings, &file, &ports) {
+            Ok(p) => p,
+            Err(e) => return Ok((StatusCode::OK, json!({ "modem": entry.name, "file": file.display().to_string(), "error": format!("{e:#}"), "nearby": nearby, "changes": [], "running": [], "written": false }))),
+        };
+        // A file that holds another callsign of this configuration is that station's.
+        let holder = std::fs::read_to_string(&file).ok().and_then(|t| crate::modemsettings::current_call(settings, &t));
+        let taken = holder.filter(|h| !h.eq_ignore_ascii_case(&ports.call) && req.calls.iter().any(|c| c.trim().eq_ignore_ascii_case(h)));
+        // The modem's programs in its folder: any of them running would save over the file. For
+        // a settings file named with --config, only a copy started with that file.
+        let dir = program.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let only = (settings.file.trim() == "{config}").then(|| plan.file.clone());
+        let running = crate::launcher::running_programs(&entry.exe.iter().map(|x| dir.join(x)).collect::<Vec<_>>(), only.as_deref());
+        let mut out = json!({ "modem": entry.name, "file": plan.file, "changes": plan.changes, "running": running, "written": false, "nearby": nearby });
+        if let Some(h) = &taken {
+            out["taken_by"] = json!(h);
+        }
+        if req.write && !plan.changes.is_empty() {
+            if let Some(h) = &taken {
+                return Err((StatusCode::CONFLICT, format!("{} holds {h}'s settings, another callsign in this configuration: set this modem's Settings file to {}'s own file", plan.file, ports.call)));
+            }
+            if !running.is_empty() {
+                return Err((StatusCode::CONFLICT, format!("close {} first: it saves its own settings and would undo these ({})", entry.name, running.join(", "))));
+            }
+            let backup = crate::modemsettings::write(&plan).map_err(bad)?;
+            out["written"] = json!(true);
+            out["backup"] = json!(backup);
+            ctx.hub.push(&ports.call, crate::hub::Level::Info, format!("set {}'s settings in {}: {}", entry.name, plan.file,
+                plan.changes.iter().map(|c| format!("{} = {}", c.key, c.new)).collect::<Vec<_>>().join(", ")));
+        }
+        Ok((StatusCode::OK, out))
+    })
+    .await;
+    match r {
+        Ok(Ok((code, v))) => (code, [(header::CACHE_CONTROL, "no-store")], Json(v)).into_response(),
+        Ok(Err((code, msg))) => err(code, msg),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
+/// The frequency plan for testing: its chart and a table for each band.
+async fn bandplan_page(State(ctx): St) -> Response {
+    let tables = crate::bandplan::tables_html(&crate::bandplan::parse(crate::bandplan::PLAN_TXT));
+    page(&ctx, &BANDPLAN_PAGE.replacen("<!--TABLES-->", &tables, 1))
+}
+
+async fn bandplan_png() -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], crate::bandplan::PLAN_PNG).into_response()
+}
+
+/// The plan as a file to add to VarAC's or SafecomLink's frequency list.
+async fn bandplan_txt() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"modem-mux-frequency-plan.txt\""),
+        ],
+        crate::bandplan::PLAN_TXT,
+    )
+        .into_response()
+}
+
+/// The modems the mux knows, which have been tested with which client programs, and (from this
+/// PC) editing the catalog.
+async fn modems_page(State(ctx): St) -> Response {
+    page(&ctx, MODEMS_PAGE)
+}
+
+async fn catalog_get(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Response {
+    let config = ctx.config.clone();
+    match tokio::task::spawn_blocking(move || crate::catalog::state(&config)).await {
+        Ok(mut st) => {
+            let mine = local(&peer);
+            if !mine {
+                // Where the files are is told only to this PC.
+                st.local_file.clear();
+            }
+            ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "state": st, "editable": mine }))).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
+/// Run a change to the catalog from this PC, and answer with the catalog after it.
+async fn catalog_change(
+    ctx: Arc<Ctx>,
+    peer: SocketAddr,
+    headers: HeaderMap,
+    f: impl FnOnce(&std::path::Path) -> Result<()> + Send + 'static,
+) -> Response {
+    if !local(&peer) || forged(&headers) {
+        return err(StatusCode::FORBIDDEN, "the modem catalog can be changed only on the PC running the mux");
+    }
+    let config = ctx.config.clone();
+    match tokio::task::spawn_blocking(move || f(&config).map(|_| crate::catalog::state(&config))).await {
+        Ok(Ok(st)) => Json(json!({ "state": st, "editable": true })).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, format!("{e:#}")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
+async fn catalog_save(
+    State(ctx): St,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(m): Json<crate::catalog::CatalogModem>,
+) -> Response {
+    catalog_change(ctx, peer, headers, move |c| crate::catalog::save_modem(c, m)).await
+}
+
+async fn catalog_remove(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    catalog_change(ctx, peer, headers, move |c| crate::catalog::remove_modem(c, &id)).await
+}
+
+async fn catalog_reset(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    catalog_change(ctx, peer, headers, move |c| crate::catalog::reset_modem(c, &id)).await
+}
+
+/// Check for updates: download the published catalog and validation list (the user asked).
+async fn catalog_update(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
+    if !local(&peer) || forged(&headers) {
+        return err(StatusCode::FORBIDDEN, "updates can be checked only on the PC running the mux");
+    }
+    let config = ctx.config.clone();
+    let base = std::env::var("MUX_CATALOG_URL").unwrap_or_else(|_| crate::catalog::BASE_URL.to_string());
+    match tokio::task::spawn_blocking(move || crate::catalog::update(&config, &base).map(|u| (u, crate::catalog::state(&config)))).await {
+        Ok(Ok((u, st))) => {
+            info!("modem catalog: {}; {}", u.modems, u.validation);
+            Json(json!({ "update": u, "state": st, "editable": true })).into_response()
+        }
+        Ok(Err(e)) => err(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
+    }
+}
+
 /// The About page's Disclaimer, Licence and Third-party notices buttons: the file, read now (an
 /// edited file shows without a rebuild). Only those names are served; where the file was
 /// found is told only to this PC.
@@ -550,8 +827,19 @@ async fn wizard_find(State(ctx): St, ConnectInfo(peer): ConnectInfo<SocketAddr>,
         return err(StatusCode::FORBIDDEN, "only from this PC");
     }
     let path = ctx.config.clone();
-    match tokio::task::spawn_blocking(move || crate::wizard::find_programs(&path)).await {
-        Ok(found) => Json(json!({ "programs": found })).into_response(),
+    // The catalog's other modems (driver generic-vara) can be picked too.
+    let r = tokio::task::spawn_blocking(move || {
+        let catalog: Vec<serde_json::Value> = crate::catalog::state(&path)
+            .modems
+            .into_iter()
+            .map(|e| e.modem)
+            .filter(|m| m.driver == crate::config::ModemType::GenericVara)
+            .map(|m| json!({ "id": m.id, "name": m.name, "exe": m.exe, "homepage": m.homepage, "shared": m.shared, "settings": m.settings.is_some() }))
+            .collect();
+        (crate::wizard::find_programs(&path), catalog)
+    });
+    match r.await {
+        Ok((found, catalog)) => Json(json!({ "programs": found, "catalog": catalog })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")),
     }
 }
@@ -626,6 +914,26 @@ async fn config_browse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each page is one document with one script: a page put together badly (two scripts, the
+    /// second declaring the same names) shows nothing in the browser.
+    #[test]
+    fn pages_are_whole() {
+        for (name, html) in [
+            ("index", INDEX),
+            ("config", CONFIG_PAGE),
+            ("wizard", WIZARD_PAGE),
+            ("about", ABOUT_PAGE),
+            ("bandplan", BANDPLAN_PAGE),
+            ("modems", MODEMS_PAGE),
+        ] {
+            for tag in ["<html", "</html>", "<body>", "</body>", "<script>", "</script>", "<header>", "</header>"] {
+                assert_eq!(html.matches(tag).count(), 1, "{name}.html: {tag}");
+            }
+            assert!(html.matches("<main").count() <= 1 && html.matches("<main").count() == html.matches("</main>").count(), "{name}.html: <main>");
+            assert!(html.trim_end().ends_with("</html>"), "{name}.html ends early");
+        }
+    }
 
     #[test]
     fn hosts_for_loopback() {

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "updated": "2026-12-20",
+  "clients": [
+    {"id": "varac", "name": "VarAC"},
+    {"id": "safecomlink", "name": "SafecomLink"},
+    {"id": "winlink-express", "name": "Winlink Express (RMS Express)"},
+    {"id": "rms-trimode", "name": "RMS Trimode"},
+    {"id": "bpq32", "name": "BPQ32"},
+    {"id": "qttermtcp", "name": "QtTermTCP"}
+  ],
+  "results": [
+    {"modem": "vara-hf", "client": "varac", "status": "validated", "modem_version": "4.9.3", "client_version": "16.1.8", "mux_version": "0.1.0-beta1", "date": "2026-12-12", "notes": "QSO and VMail on the air on the operator's main station."},
+    {"modem": "vara-hf", "client": "safecomlink", "status": "validated"},
+    {"modem": "vara-hf", "client": "winlink-express", "status": "validated"},
+    {"modem": "vara-hf", "client": "rms-trimode", "status": "validated"},
+    {"modem": "vara-hf", "client": "bpq32", "status": "validated"},
+    {"modem": "vara-hf", "client": "qttermtcp", "status": "validated"},
+    {"modem": "vara-fm", "client": "varac", "status": "validated"},
+    {"modem": "vara-fm", "client": "safecomlink", "status": "validated"},
+    {"modem": "vara-fm", "client": "winlink-express", "status": "validated"},
+    {"modem": "vara-fm", "client": "rms-trimode", "status": "validated"},
+    {"modem": "vara-fm", "client": "bpq32", "status": "validated"},
+    {"modem": "vara-fm", "client": "qttermtcp", "status": "validated"},
+    {"modem": "mercury", "client": "varac", "status": "issues", "client_version": "16.1.8", "mux_version": "0.1.0-beta1", "date": "2026-12-12", "notes": "Start Mercury with Start-Mercury.bat, not from the multiplexer (starting it from the mux crashed Windows Audio on the test bench)."},
+    {"modem": "data2g", "client": "varac", "status": "issues", "modem_version": "1.0.0-beta1", "client_version": "16.1.8", "mux_version": "0.1.0-beta1", "date": "2026-12-12", "notes": "Signal reports jump with the kind of burst; beacons and broadcasts may go out up to a minute late."},
+    {"modem": "aether", "client": "varac", "status": "issues", "modem_version": "0.3.0-beta.18", "client_version": "16.1.8", "mux_version": "0.1.0-beta3", "date": "2026-12-20", "notes": "Tested on the bench (QSOs, files, VMail, broadcasts, ping, pathfinder). After a lost link the answering station is told about 75 s late, and a call cancelled after it was answered leaves the other station connected for about 2 minutes. A long broadcast goes out in one transmission of over 25 s, which VarAC cuts short on a real radio. VarAC logs 'Failed to read VARA version' (harmless)."}
+  ]
+}

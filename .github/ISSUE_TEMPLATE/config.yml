@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User guide
+    url: https://github.com/VikingNation/modem-multiplexer-public/blob/main/docs/06-user-guide.md
+    about: Setup, everyday use, troubleshooting (section 9) and known issues (section 10).
+  - name: Report a security problem privately
+    url: https://github.com/VikingNation/modem-multiplexer-public/security/advisories/new
+    about: Please don't open a public issue for security problems.
+  - name: Problems with VarAC, VARA, Mercury or Data2G themselves
+    url: https://k3jsj.net/software/modem-multiplexer
+    about: Problems that happen without the Modem Multiplexer belong with those programs' own authors.

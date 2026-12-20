@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "updated": "2026-12-19",
+  "default_search": [
+    "%SystemDrive%\\*",
+    "%ProgramFiles%\\*",
+    "%ProgramFiles(x86)%\\*",
+    "%LOCALAPPDATA%\\Programs\\*"
+  ],
+  "modems": [
+    { "id": "vara-hf", "name": "VARA HF", "driver": "vara", "exe": ["VARA.exe"], "search": [],
+      "settings": { "file": "VARA.ini", "format": "ini", "values": [
+        { "key": ["Setup", "TCP Command Port"], "value": "{cmd}" },
+        { "key": ["Setup", "KISS Port"], "value": "{kiss}" }
+      ] } },
+    { "id": "vara-fm", "name": "VARA FM", "driver": "vara", "exe": ["VARAFM.exe"], "search": [],
+      "settings": { "file": "VARAFM.ini", "format": "ini", "values": [
+        { "key": ["Setup", "TCP Command Port"], "value": "{cmd}" },
+        { "key": ["Setup", "KISS Port"], "value": "{kiss}" }
+      ] } },
+    { "id": "mercury", "name": "Mercury", "driver": "mercury", "exe": ["mercury-ui.exe", "mercury.exe"], "search": [],
+      "settings": { "file": "mercury.ini", "format": "ini", "values": [
+        { "key": ["main", "arq_tcp_base_port"], "value": "{cmd}" },
+        { "key": ["main", "broadcast_tcp_port"], "value": "{kiss}" }
+      ] } },
+    { "id": "data2g", "name": "Data2G", "driver": "data2g", "exe": ["data2g-gui.exe", "data2g-web.exe"], "search": [], "shared": true,
+      "settings": { "file": "{config}", "format": "ini", "values": [
+        { "key": ["General", "command_port"], "value": "{cmd}" },
+        { "key": ["General", "kiss_port"], "value": "{kiss}" },
+        { "key": ["General", "mycall"], "value": "{call}" }
+      ] } },
+    { "id": "aether", "name": "Aether", "driver": "generic-vara", "exe": ["aether-hf.exe", "aetherd.exe"],
+      "search": ["%LOCALAPPDATA%\\Aether HF", "%LOCALAPPDATA%\\Aether", "%SystemDrive%\\*", "%ProgramFiles%\\*", "%ProgramFiles(x86)%\\*", "%LOCALAPPDATA%\\Programs\\*"],
+      "homepage": "https://github.com/KK4ODA/aether-hf", "shared": true,
+      "settings": { "file": "%APPDATA%\\aether-hf\\station.toml", "format": "toml", "values": [
+        { "key": ["callsign"], "value": "{call}" },
+        { "key": ["host", "enabled"], "value": true },
+        { "key": ["host", "bind"], "value": "127.0.0.1:{cmd}" },
+        { "key": ["kiss", "enabled"], "value": true, "when": "kiss" },
+        { "key": ["kiss", "bind"], "value": "127.0.0.1:{kiss}" }
+      ] } }
+  ]
+}

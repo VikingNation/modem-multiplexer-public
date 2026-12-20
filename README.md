@@ -120,7 +120,7 @@ relisten_guard_secs = 3.0   # after a session, before the other modems listen ag
   cmd_port = 18500
   kiss_port = 18102
   program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --command-port 18500 --kiss-port 18102'
+  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf"'
 ```
 
 `mux.example.toml` is a commented starting point for one callsign (VARA on; Mercury and Data2G present with `enabled = false`) and lists every fix-up setting. The old format, one `[[instance]]` per VarAC with a single modem whose type is learnt from its `VERSION` reply, is still read, but the configuration page can't edit it: move such a file to `[[station]]` (one `[[station.modem]]` with `type = "auto"` behaves the same).
@@ -183,6 +183,9 @@ API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?af
 | `src/framing.rs` | F2 data-port keepalive filter |
 | `src/bitrate.rs` | F7 BITRATE parse/format |
 | `src/modes.rs` | F14 Mercury mode table and KISS frame length check |
+| `src/catalog.rs` | The modem catalog and validation list (docs/08): reads and checks `catalog/*.json`, merges the user's `modems.local.json`, finds modem programs, Check for updates |
+| `src/modemsettings.rs` | Writes a catalog modem's own settings file (its ports and callsign, from the catalog's `settings`), for the configuration page's "Set its ports and callsign" |
+| `src/bandplan.rs` | The Band plan page: the 40 m / 20 m frequency plan's tables, from `docs/modem-mux-frequency-plan.txt` |
 | `src/about_files.rs` | Finds and checks `DISCLAIMER.txt`, `LICENSE` and `THIRD-PARTY-NOTICES.txt` for the About page |
 | `utils-release/make-release.ps1` | Builds the release zip (`dist\modem-mux-<version>.zip`) from a fixed list of files, after checking the tree, the tests and the build |
 | `utils-docs/make-user-guide-pdf.py` | Writes `docs/user-guide.pdf` (the About page's User guide link) from `docs/06-user-guide.md`: run it after editing the guide |
@@ -199,6 +202,6 @@ API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?af
 
 ## Licence
 
-MIT License, copyright (c) 2026 Jason Johnson, K3JSJ: see [`LICENSE`](LICENSE). Use of the program is also subject to [`DISCLAIMER.txt`](DISCLAIMER.txt). The open-source libraries built into it, and their licences and copyright notices, are listed in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) (87 libraries, all under permissive licences: MIT, Apache-2.0, BSD-3-Clause, Unicode-3.0, Unlicense, BSL-1.0).
+MIT License, copyright (c) 2026 Jason Johnson, K3JSJ: see [`LICENSE`](LICENSE). Use of the program is also subject to [`DISCLAIMER.txt`](DISCLAIMER.txt). The open-source libraries built into it, and their licences and copyright notices, are listed in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) (99 libraries, all under permissive licences: MIT, Apache-2.0, BSD-3-Clause, Unicode-3.0, Unlicense, BSL-1.0, CDLA-Permissive-2.0).
 
 The Modem Multiplexer was developed with the help of AI coding tools, under the author's direction, and reviewed and tested on a two-station bench (see `DISCLAIMER.txt`, section 6).

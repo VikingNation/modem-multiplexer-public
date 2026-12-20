@@ -1,0 +1,9 @@
+# Channel for 20M & 40M Modem Multiplexer testing
+14.112.500|20m - Wide 1
+14.114.650|20m - MUX Slot 1 (-1)
+14.115.400|20m - MUX Slot CF
+14.116.150|20m - MUX Slot 3 (+1)
+7.112.500|40m - Wide 1
+7.114.650|40m - MUX Slot 1 (-1)
+7.115.400|40m - MUX Slot CF
+7.116.150|40m - MUX Slot 3 (+1)
