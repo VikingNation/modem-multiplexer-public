@@ -72,6 +72,11 @@ pub fn rate(name: &str) -> Option<(u32, u32)> {
     MODES.iter().find(|m| m.0 == name).filter(|m| m.3 > 0).map(|m| (m.2, m.3))
 }
 
+/// A mode Data2G accepts for broadcasts with `--kiss-bw 500`.
+pub fn within_500_hz(name: &str) -> bool {
+    MODES.iter().any(|m| m.0 == name && m.1 <= 500)
+}
+
 /// Data2G names this mode (an ACK mode included).
 pub fn known(name: &str) -> bool {
     MODES.iter().any(|m| m.0 == name)

@@ -8,9 +8,17 @@ use std::time::{Duration, Instant};
 
 use super::{line, secs, text, Event, Modem, Out, Port};
 use crate::bitrate::{self, Bitrate, Dir};
-use crate::config::{Fixups, LevelMap};
+use crate::config::{Fixups, LevelMap, VersionReply};
 use crate::framing::DataFilter;
-use crate::modes::{self, KissMeter};
+use crate::modes;
+
+/// One of our own commands whose reply is still to be swallowed.
+pub(super) struct OwnCommand {
+    /// Given up on after this.
+    expires: Instant,
+    /// F24: it is `BCAST MODE`, whose WRONG is worth a warning.
+    broadcast_mode: bool,
+}
 
 /// How long a reply to one of our own commands is waited for before giving up on swallowing it.
 const SWALLOW_WINDOW: Duration = Duration::from_secs(5);
@@ -53,6 +61,12 @@ pub(super) struct Link {
     pub(super) configured: Option<Modem>,
     /// The modem's last answer to `VERSION`.
     pub(super) version: Option<String>,
+    /// What the client is told when it asks for the version (`[version]`).
+    pub(super) version_reply: VersionReply,
+    /// The version the modem's program file gives, for Mercury, whose answer isn't its own.
+    pub(super) program_version: Option<String>,
+    /// It can't send a broadcast during a session (`Core::hold_kiss_in_session`).
+    pub(super) kiss_waits: bool,
     /// The modem's last `BUSY ON`/`BUSY OFF` (3.4: combined over all modems for VarAC).
     pub(super) busy: bool,
     /// Fix-ups for this modem.
@@ -62,8 +76,8 @@ pub(super) struct Link {
     pub(super) queued: u64,
     /// Bytes VarAC wrote to the data port since CONNECTED.
     pub(super) app_bytes: u64,
-    /// Replies to our own commands that are still to be swallowed (expiry times).
-    pub(super) swallow: VecDeque<Instant>,
+    /// Replies to our own commands that are still to be swallowed, in the order sent.
+    pub(super) swallow: VecDeque<OwnCommand>,
     /// The mux's own `VERSION` questions still to be answered (expiry times): the answer is
     /// kept for the status and configuration pages and not passed to VarAC.
     pub(super) own_version_queries: VecDeque<Instant>,
@@ -89,7 +103,6 @@ pub(super) struct Link {
     pub(super) mode_sets: u32,
     /// F14: Mercury answered WRONG to `MODE`; don't try again on this connection.
     pub(super) mode_unsupported: bool,
-    pub(super) kiss_meter: KissMeter,
     /// Estimated bytes of VarAC data keyed onto the air since CONNECTED (or the last BUFFER 0).
     pub(super) tx_sent_est: u64,
     /// False once a frame of unknown size was keyed; reset at the next BUFFER 0.
@@ -100,6 +113,10 @@ pub(super) struct Link {
     pub(super) recent_writes: VecDeque<(Instant, u64)>,
     /// F16: the BUFFER value VarAC was last given while an estimate was in use.
     pub(super) buffer_shown: Option<u64>,
+    /// F25: the text length VarAC put in front of the message it is sending (None: not known),
+    /// and how many bytes of that message are still to come.
+    text_len: Option<u64>,
+    text_left: usize,
     /// F12: VarAC CLEANTXBUFFERs whose replies are still to come.
     pub(super) clean_replies: u32,
     /// X1/X6: the modem, from its answer to VERSION.
@@ -116,6 +133,10 @@ pub(super) struct Link {
     /// F23: a CQFRAME, PENDING, CONNECTED or KISS frame went to VarAC without an SN; a REF
     /// line until then is given at once (in case Data2G sends the REF after the line).
     pub(super) sn_wanted_until: Option<Instant>,
+    /// F24: `BCAST MODE` went to Data2G on this connection.
+    pub(super) broadcast_mode_sent: bool,
+    /// F24: VarAC sent a `BCAST` command itself, so it gets Data2G's `BCAST` lines.
+    pub(super) app_bcast: bool,
 }
 
 /// F23: a REF line this old is another burst's, not the one a CQFRAME/PENDING/KISS frame is from.
@@ -148,6 +169,9 @@ impl Link {
         name,
         configured,
         version: None,
+        version_reply: VersionReply::default(),
+        program_version: None,
+        kiss_waits: false,
         busy: false,
         fx,
         modem_line: Vec::new(),
@@ -170,12 +194,13 @@ impl Link {
         mode_query_until: None,
         mode_sets: 0,
         mode_unsupported: false,
-        kiss_meter: KissMeter::default(),
         tx_sent_est: 0,
         tx_est_valid: true,
         tx_burst: (0, 0, None),
         recent_writes: VecDeque::new(),
         buffer_shown: None,
+        text_len: None,
+        text_left: 0,
         clean_replies: 0,
         modem: configured.unwrap_or(Modem::Unknown),
         last_drain: None,
@@ -183,6 +208,8 @@ impl Link {
         ref_sn: None,
         ref_sn_sent: false,
         sn_wanted_until: None,
+        broadcast_mode_sent: false,
+        app_bcast: false,
         }
     }
 
@@ -225,7 +252,9 @@ impl Link {
             if shown < self.buffer_shown.unwrap_or(self.queued) {
                 self.buffer_shown = Some(shown);
                 out.push(Out::ModemEvent(self.id, Event::BufferEstimated { real: self.queued, shown }));
-                out.push(Out::ToApp(Port::Cmd, line(&format!("BUFFER {shown}"))));
+                if !self.hold_buffer(shown) {
+                    out.push(Out::ToApp(Port::Cmd, line(&format!("BUFFER {shown}"))));
+                }
             }
         }
     }
@@ -283,6 +312,7 @@ impl Link {
         self.mode_query_until = None;
         self.mode_unsupported = false;
         self.refs_asked = false;
+        self.broadcast_mode_sent = false;
         self.ref_sn = None;
         self.ref_sn_sent = false;
         self.sn_wanted_until = None;
@@ -295,6 +325,20 @@ impl Link {
             self.refs_asked = true;
             self.send_own_command(now, "HAND CANCEL", out);
             out.push(Out::ModemEvent(self.id, Event::Data2gSnrOn));
+        }
+    }
+
+    /// F24: have Data2G send KISS broadcasts in the mode wanted (once per connection, once it's
+    /// known to be Data2G). Port 0 is the KISS port VarAC uses.
+    pub(super) fn set_broadcast_mode(&mut self, now: Instant, out: &mut Vec<Out>) {
+        let mode = self.fx.data2g_broadcast_mode.clone();
+        if !mode.is_empty() && self.modem == Modem::Data2G && self.modem_link && !self.broadcast_mode_sent {
+            self.broadcast_mode_sent = true;
+            self.send_own_command(now, &format!("BCAST MODE 0 {mode}"), out);
+            if let Some(own) = self.swallow.back_mut() {
+                own.broadcast_mode = true;
+            }
+            out.push(Out::ModemEvent(self.id, Event::Data2gBroadcastMode { mode }));
         }
     }
 
@@ -348,7 +392,7 @@ impl Link {
 
     pub(super) fn send_own_command(&mut self, now: Instant, cmd: &str, out: &mut Vec<Out>) {
         out.push(Out::ToModem(self.id, Port::Cmd, line(cmd)));
-        self.swallow.push_back(now + SWALLOW_WINDOW);
+        self.swallow.push_back(OwnCommand { expires: now + SWALLOW_WINDOW, broadcast_mode: false });
     }
     pub(super) fn flush_bitrate(&mut self, dir: Dir, out: &mut Vec<Out>) {
         let Some((br, original, _)) = self.pending_bitrate.take() else { return };
@@ -366,16 +410,14 @@ impl Link {
         out.push(Out::ToApp(Port::Cmd, line(&new)));
         self.last_bitrate = Some(new);
     }
-    pub(super) fn take_swallow(&mut self, now: Instant) -> bool {
-        while let Some(&exp) = self.swallow.front() {
-            if exp < now {
-                self.swallow.pop_front();
-            } else {
-                self.swallow.pop_front();
-                return true;
+    /// The oldest of our own commands still waiting for its reply, taken off the list.
+    pub(super) fn take_swallow(&mut self, now: Instant) -> Option<OwnCommand> {
+        while let Some(own) = self.swallow.pop_front() {
+            if own.expires >= now {
+                return Some(own);
             }
         }
-        false
+        None
     }
 
     /// The modem-side part of ending a session.
@@ -386,6 +428,8 @@ impl Link {
         self.tx_est_valid = true;
         self.recent_writes.clear();
         self.buffer_shown = None;
+        self.text_len = None;
+        self.text_left = 0;
         self.last_drain = None;
     }
 
@@ -393,7 +437,7 @@ impl Link {
         [
             self.silence_deadline(),
             self.pending_bitrate.as_ref().map(|p| p.2),
-            self.swallow.front().copied(),
+            self.swallow.front().map(|o| o.expires),
             self.mode_check_at,
             self.mode_query_until,
         ]
@@ -408,6 +452,9 @@ impl Link {
             self.start_mode_check(now);
         } else if self.mode_check_at.is_some() {
             self.mode_check_at = Some(now + MODE_SETTLE);
+        }
+        if word.eq_ignore_ascii_case("BCAST") {
+            self.app_bcast = true; // F24
         }
     }
 
@@ -480,6 +527,13 @@ impl Link {
             return None;
         }
 
+        // F24: after our BCAST MODE, Data2G reports each broadcast it hears (`BCAST 0 HEARD`,
+        // `BCAST * MISSED`...), lines VARA never sends. Only the answer to BCAST OPEN is a reply.
+        let bcast_port = self.modem == Modem::Data2G && t.starts_with("BCAST PORT ");
+        if self.broadcast_mode_sent && !self.app_bcast && !bcast_port && t.starts_with("BCAST ") {
+            return None;
+        }
+
         // Frame counting (M1 loss check, F16): Mercury sends one BITRATE line per frame
         // right before keying a data burst.
         if t.starts_with("BITRATE") {
@@ -521,8 +575,13 @@ impl Link {
             || t == "WRONG"
             || t == "BUSY"
             || t.starts_with("CLEANTXBUFFER")
-            || t == "BUFFEREMPTY";
-        if is_reply && !self.swallow.is_empty() && self.take_swallow(now) {
+            || t == "BUFFEREMPTY"
+            || bcast_port;
+        if let Some(own) = is_reply.then(|| self.take_swallow(now)).flatten() {
+            if own.broadcast_mode && t == "WRONG" {
+                let mode = self.fx.data2g_broadcast_mode.clone();
+                out.push(Out::ModemEvent(self.id, Event::Data2gBroadcastRefused { mode }));
+            }
             out.push(Out::ModemEvent(self.id, Event::ReplySwallowed(t)));
             return None;
         }
@@ -582,9 +641,36 @@ impl Link {
         }
         if shown != n {
             out.push(Out::ModemEvent(self.id, Event::BufferEstimated { real: n, shown }));
-            out.push(Out::ToApp(Port::Cmd, line(&format!("BUFFER {shown}"))));
+        }
+        if self.hold_buffer(shown) {
+            return;
+        }
+        out.push(Out::ToApp(Port::Cmd, if shown != n { line(&format!("BUFFER {shown}")) } else { raw }));
+    }
+
+    /// F25: is this `BUFFER n` one VarAC can't make sense of? Never `BUFFER 0`.
+    fn hold_buffer(&self, n: u64) -> bool {
+        self.fx.hold_full_buffer && n > 0 && self.text_len.is_some_and(|len| n >= len)
+    }
+
+    /// F25: VarAC writes `<text length> <text>`, a long message in several writes. The length
+    /// counts characters, so accents make the text longer in bytes.
+    pub(super) fn note_text(&mut self, mut bytes: &[u8]) {
+        let whole = text_header(bytes).is_some_and(|(head, len)| head as u64 + len == bytes.len() as u64);
+        if self.text_left > 0 && !whole {
+            // More of the message before; another may follow it in the same write.
+            let more = self.text_left.min(bytes.len());
+            self.text_left -= more;
+            bytes = &bytes[more..];
         } else {
-            out.push(Out::ToApp(Port::Cmd, raw));
+            self.text_len = None;
+            self.text_left = 0;
+        }
+        while let Some((head, len)) = text_header(bytes) {
+            self.text_len = Some(len);
+            let end = usize::try_from(len).unwrap_or(usize::MAX).saturating_add(head);
+            self.text_left = end.saturating_sub(bytes.len());
+            bytes = &bytes[end.min(bytes.len())..];
         }
     }
 
@@ -623,7 +709,8 @@ impl Link {
                     // X1/X7: VARA answers "VERSION VARA HF v4.9.2"; Mercury "VARA version 4.9.0
                     // registered"; Data2G "VERSION Data2G <version>".
                     self.note_version(&t);
-                    self.ask_refs(now, out); // F23, if VERSION just said Data2G
+                    self.set_broadcast_mode(now, out); // F24, if VERSION just said Data2G
+                    self.ask_refs(now, out); // F23, the same
                     if !self.is_mercury() {
                         // X7: no F14 listen-mode checks on other modems.
                         self.mode_check_at = None;
@@ -636,9 +723,7 @@ impl Link {
                     if self.version_answer_is_ours(now) {
                         return; // the mux asked: for the pages only
                     }
-                    let to = self.fx.version_to_app.trim();
-                    if !to.is_empty() && (self.modem == Modem::Data2G || self.is_mercury()) && t != to {
-                        let to = to.to_string();
+                    if let Some(to) = self.version_for_app(&t) {
                         out.push(Out::ToApp(Port::Cmd, line(&to)));
                         out.push(Out::ModemEvent(self.id, Event::VersionRewritten { from: t, to }));
                         return;
@@ -646,6 +731,41 @@ impl Link {
                 }
                 out.push(Out::ToApp(Port::Cmd, raw));
             }
+        }
+    }
+
+    /// The line the client gets instead of the modem's `VERSION` answer `t`; None = `t` as it is.
+    fn version_for_app(&self, t: &str) -> Option<String> {
+        match &self.version_reply {
+            VersionReply::Own => None,
+            // F22
+            VersionReply::AsBefore => {
+                let to = self.fx.version_to_app.trim();
+                let ours = self.modem == Modem::Data2G || self.is_mercury();
+                (!to.is_empty() && ours && t != to).then(|| to.to_string())
+            }
+            // Genuine VARA, whatever its type in the config.
+            VersionReply::Compatible(_) if t.starts_with("VERSION VARA ") => None,
+            VersionReply::Compatible(v) => Some(format!("VERSION VARA {v} compatible ({})", self.name_and_version(t))),
+        }
+    }
+
+    /// The modem's own name and version, from its `VERSION` answer.
+    fn name_and_version(&self, t: &str) -> String {
+        if t.starts_with("VARA version") {
+            // Mercury always says "VARA version 4.9.0 registered": its real version is in its
+            // program ("Rhizomatica Mercury Version 1.9.24 (git 1b13fab1)"), if the mux has that.
+            let number = self.program_version.as_deref().and_then(|p| {
+                p.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+            });
+            return number.map_or("Mercury".into(), |n| format!("Mercury {n}"));
+        }
+        let own = t.strip_prefix("VERSION").unwrap_or(t).trim();
+        let number_only = own.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit());
+        match own {
+            "" => self.name.clone(),
+            _ if number_only => format!("{} {own}", self.name),
+            _ => own.to_string(),
         }
     }
 
@@ -665,6 +785,7 @@ impl Link {
             self.sn = v.trim().parse().ok();
         } else if t.starts_with("VARA version") || t.starts_with("VERSION") {
             self.note_version(t);
+            self.set_broadcast_mode(now, out); // F24
             self.ask_refs(now, out); // F23
             self.version_answer_is_ours(now);
             out.push(Out::ModemEvent(self.id, Event::Version(t.to_string())));
@@ -715,7 +836,7 @@ impl Link {
             let dir = if self.ptt { Dir::Tx } else { Dir::Rx };
             self.flush_bitrate(dir, out);
         }
-        while self.swallow.front().is_some_and(|&e| e <= now) {
+        while self.swallow.front().is_some_and(|o| o.expires <= now) {
             self.swallow.pop_front();
         }
     }
@@ -743,4 +864,14 @@ impl Link {
             out.push(Out::ModemEvent(self.id, Event::ModemSilent { secs }));
         }
     }
+}
+
+/// VarAC's `<text length> ` in front of a message: the bytes it takes, and the length.
+fn text_header(b: &[u8]) -> Option<(usize, u64)> {
+    let digits = b.iter().take(9).take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 || b.get(digits) != Some(&b' ') {
+        return None;
+    }
+    let len = std::str::from_utf8(&b[..digits]).ok()?.parse().ok()?;
+    Some((digits + 1, len))
 }

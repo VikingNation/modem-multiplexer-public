@@ -3,116 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Setup wizard · Modem Multiplexer</title>
+<title>Setup wizard · Modem Multiplexer ({{VERSION}})</title>
+<link rel="stylesheet" href="/mux.css">
 <style>
-:root {
-  color-scheme: light dark;
-  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
-  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
-  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
-  --accent: #2a62c4; --accent-bg: #e3ecfb;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]):not([data-theme="night"]) {
-    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
-    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
-    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
-    --accent: #7aa5f0; --accent-bg: #1b2a45;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
-  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
-  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
-  --accent: #7aa5f0; --accent-bg: #1b2a45;
-}
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="night"] {
-  color-scheme: dark;
-  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
-  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
-  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
-  --accent: #ff5a4a; --accent-bg: #2a0606;
-}
-:root[data-theme="night"] button.primary, :root[data-theme="night"] .steps span.on { color: #140202; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
-header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 17px; margin: 0; font-weight: 600; }
-header a { color: var(--accent); text-decoration: none; }
-header .meta { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
-.spacer { flex: 1; }
-/* Project information, below everything else. */
-.project {
-  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
-  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
-}
-.project a { color: var(--accent); text-decoration: none; }
-.project a:hover { text-decoration: underline; }
-.project .dot { margin: 0 6px; }
-main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
-.banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-wrap; }
-.banner.ok { background: var(--ok-bg); color: var(--ok); }
-.banner.warn { background: var(--warn-bg); color: var(--warn); }
-.banner.info { background: var(--accent-bg); color: var(--accent); }
-/* `hidden` must win over the display set by a class (e.g. .toolbar's flex). */
-[hidden] { display: none !important; }
 .station { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 20px; }
 .station-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
 .station-head h2 { margin: 0; font-size: 16px; }
-.station.off > :not(.station-head) { opacity: .5; }
-.station.off { border-style: dashed; }
-.tag.off { background: var(--warn-bg); color: var(--warn); }
-.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; }
-.toolbar .label { font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: .05em; }
-.toolbar .calls { display: flex; gap: 6px; flex-wrap: wrap; }
-.toolbar .call { font-size: 12px; padding: 2px 8px; border-radius: 5px; background: var(--ok-bg); color: var(--ok); font-weight: 600; }
-.toolbar .call.off { background: var(--surface-2); color: var(--text-3); text-decoration: line-through; }
-.toolbar select { width: auto; }
-.toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
 label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
-label.f.wide { grid-column: span 2; }
 label.c { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-input[type=text], input[type=number], select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); width: 100%; }
-input.mono { font-family: var(--mono); font-size: 12px; }
 input:invalid { border-color: var(--warn); }
-.hint { color: var(--text-3); font-size: 12px; margin: 8px 0 0; }
-.modems { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
-.modem { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); }
-.modem.off { opacity: .7; }
-.modem-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.modem-head b { font-size: 14px; }
-.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent-bg); color: var(--accent); }
-.tag.new { background: var(--ok-bg); color: var(--ok); }
-.ver { font-size: 12px; color: var(--text-2); margin: -4px 0 10px; }
-.ver b { font-family: var(--mono); font-weight: 600; color: var(--text); }
-.ver .off { color: var(--text-3); }
-.checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
 .prog { display: flex; gap: 6px; }
-button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
-button.small { padding: 2px 8px; font-size: 12px; }
-.test { margin-top: 10px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; }
-.test.ok { background: var(--ok-bg); color: var(--ok); }
-.test.bad { background: var(--warn-bg); color: var(--warn); }
-.test.wait { color: var(--text-3); }
-details { margin-top: 10px; font-size: 12px; color: var(--text-2); }
-details table { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); }
-details td { padding: 1px 12px 1px 0; }
-.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
-footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 24px; display: flex; gap: 10px; align-items: center; }
-footer .state { color: var(--text-3); font-size: 13px; }
-footer .state.dirty { color: var(--warn); }
+.prog input { flex: 1; }
+label.f { min-width: 0; }
 main { max-width: 900px; }
 .steps { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
 .steps span { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--surface-2); color: var(--text-3); }
-.steps span.on { background: var(--accent); color: #fff; }
+.steps span.on { background: var(--accent); color: var(--on-accent); }
 .steps span.done { background: var(--accent-bg); color: var(--accent); }
 .step h2 { margin: 0 0 6px; font-size: 16px; }
 .step p.lead { margin: 0 0 14px; color: var(--text-2); }
@@ -131,24 +37,28 @@ table.plan { border-collapse: collapse; width: 100%; font-size: 13px; margin: 6p
 table.plan th { text-align: left; font-weight: 600; font-size: 12px; color: var(--text-3); padding: 4px 10px 4px 0; border-bottom: 1px solid var(--border); }
 table.plan td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
 table.plan td.num { font-family: var(--mono); }
-.mono { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 ul.todo { margin: 6px 0 0; padding-left: 20px; }
 ul.todo li { margin-bottom: 6px; }
 .box { border-radius: 8px; padding: 10px 14px; margin: 8px 0; font-size: 13px; }
 .box.warn { background: var(--warn-bg); color: var(--warn); }
 .box.ok { background: var(--ok-bg); color: var(--ok); }
 .box.info { background: var(--accent-bg); color: var(--accent); }
-.bottom .project { border-top: 1px solid var(--border); }
+#plan { overflow-x: auto; }
+@media (max-width: 700px) {
+  label.f, label.c { font-size: 14px; }
+  .pick-head { flex-wrap: wrap; }
+  .station { padding: 14px 12px; }
+  .prog { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>Setup wizard</h1>
-  <span class="meta" id="path"></span>
-  <span class="spacer"></span>
-  <a href="/about" class="nav-link">About</a>
-  <a href="/config" class="nav-link">Configuration</a>
-  <a href="/" class="nav-link">Status</a>
+  <div class="top">
+    <h1>Setup wizard</h1>
+    <span class="meta" id="path"></span>
+  </div>
+  <!--NAV /wizard-->
 </header>
 <main>
   <div class="steps" id="steps"><span>1 · Callsign</span><span>2 · Modems</span><span>3 · Check</span><span>4 · Done</span></div>
@@ -167,7 +77,7 @@ ul.todo li { margin-bottom: 6px; }
 
   <section class="station step" id="step2" hidden>
     <h2>Modems for <span id="call2"></span></h2>
-    <p class="lead">Tick the modems to use and pick each one's program. VARA and Mercury need their own copy of the program for each callsign (their own folder), because they keep their ports in the program's folder. Data2G and Aether serve several callsigns from one copy, with a settings file for each.</p>
+    <p class="lead">Tick the modems to use and pick each one's program. VARA, Mercury and ARDOP need their own copy of the program for each callsign (their own folder), because they keep their ports in the program's folder. Data2G and Aether serve several callsigns from one copy, with a settings file for each.</p>
     <div id="picks"></div>
     <p class="hint" id="found-hint">Looking for installed modem programs…</p>
     <div class="nav"><button id="back2">Back</button><button class="primary" id="next2">Next</button></div>
@@ -187,25 +97,12 @@ ul.todo li { margin-bottom: 6px; }
   </section>
 </main>
 <div class="bottom">
-<div class="project" role="contentinfo" aria-label="About">
-  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
-    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
-    <span class="dot">·</span> Copyright &copy; 2026
-    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
-    <br><span id="build">Version –</span>
-</div>
+<!--FOOT-->
 </div>
 <script>
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+"use strict";
+/*SHARED*/
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function buildHtml(s) {
-  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
-  const link = c !== "unknown"
-    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
-    : "unknown";
-  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
-}
 
 // The wizard's own modems; the catalog's other modems (Aether...) are added when the page has
 // them (addCatalog). Each is kept in `state` by its key: the type, or "cat:" and its catalog id.
@@ -213,9 +110,10 @@ const MODEMS = [
   { key: "vara", type: "vara", label: "VARA", what: "VARA HF or VARA FM (VARA.exe, VARAFM.exe)", exe: "VARA.exe", start: false },
   { key: "mercury", type: "mercury", label: "Mercury", what: "Mercury HF modem (mercury-ui.exe or mercury.exe)", exe: "mercury-ui.exe", start: false },
   { key: "data2g", type: "data2g", label: "Data2G", what: "Data2G (data2g-gui.exe or data2g-web.exe)", exe: "data2g-gui.exe", start: true },
+  { key: "ardop", type: "ardop", label: "ARDOP", what: "ARDOP_Win, installed with Winlink Express (ARDOP_Win.exe)", exe: "ARDOP_Win.exe", start: true },
 ];
 let info = { config: "", exists: true, setup: false };
-const state = { call: "", file: "", use: { vara: true, mercury: false, data2g: false }, program: {}, start: {}, sfile: {}, replace: false, plan: null };
+const state = { call: "", file: "", use: { vara: true, mercury: false, data2g: false, ardop: false }, program: {}, start: {}, sfile: {}, band: {}, replace: false, plan: null };
 for (const m of MODEMS) state.start[m.key] = m.start;
 let found = [];
 function addCatalog(list) {
@@ -230,12 +128,6 @@ function addCatalog(list) {
 const keyOf = (pm) => (pm.catalog_id ? `cat:${pm.catalog_id}` : pm.type);
 
 function banner(cls, text) { $("banner").innerHTML = text ? `<div class="banner ${cls}">${esc(text)}</div>` : ""; }
-async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "X-Mux": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
 function show(n) {
   for (let i = 1; i <= 4; i++) $(`step${i}`).hidden = i !== n;
   [...$("steps").children].forEach((s, i) => { s.className = i + 1 === n ? "on" : i + 1 < n ? "done" : ""; });
@@ -292,15 +184,16 @@ $("next1").addEventListener("click", () => {
 function renderPicks() {
   $("picks").innerHTML = MODEMS.map((m) => {
     const k = m.key;
-    const list = found.filter((f) => (m.catalog ? f.catalog_id === m.catalog : f.type === m.type));
+    const list = found.filter((f) => (m.catalog ? f.catalog_id === m.catalog : f.type === m.type && (m.type !== "ardop" || /ardop_win[^\\]*$/i.test(f.path))));
     const opts = list.map((f) => `<option value="${esc(f.path)}"${f.path === state.program[k] ? " selected" : ""}>${esc(f.path)}${f.used_by ? ` (used by ${esc(f.used_by)})` : ""}</option>`).join("");
-    const get = m.homepage ? ` (<a href="${esc(m.homepage)}" target="_blank" rel="noopener">get it</a>)` : "";
+    const get = webLink(m.homepage) ? ` (<a href="${esc(m.homepage)}" target="_blank" rel="noopener">get it</a>)` : "";
     return `<div class="pick${state.use[k] ? "" : " off"}" data-t="${esc(k)}">
       <div class="pick-head"><label class="c"><input type="checkbox" data-k="use"${state.use[k] ? " checked" : ""}> <b>${esc(m.label)}</b></label><span class="what">${esc(m.what)}</span></div>
       <div class="rows">
         ${list.length ? `<label class="f">Found on this PC<select data-k="found"><option value="">Pick one…</option>${opts}</select></label>` : `<div class="hint">No ${esc(m.label)} program found in the usual places: browse for it${get}.</div>`}
         <label class="f">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(state.program[k] || "")}" placeholder="C:\\…\\${esc(m.exe)}"><button data-k="browse">Browse…</button></span></label>
-        <label class="c"><input type="checkbox" data-k="start"${state.start[k] ? " checked" : ""}> Start it with the mux${m.type === "data2g" ? " (recommended: the mux starts Data2G with this callsign's own settings file)" : ""}</label>
+        ${m.type === "generic-vara" ? `<label class="f">HF or FM?<select data-k="band"><option value="">Choose…</option>${[["hf", "HF"], ["fm", "FM"]].map(([v, n]) => `<option value="${v}"${state.band[k] === v ? " selected" : ""}>${esc(m.label)} on ${n}</option>`).join("")}</select></label>` : ""}
+        <label class="c"><input type="checkbox" data-k="start"${state.start[k] ? " checked" : ""}> Start it with the mux${m.type === "data2g" ? " (recommended: the mux starts Data2G with this callsign's own settings file)" : m.type === "ardop" ? " (recommended: ARDOP_Win closes whenever the mux disconnects, and the mux then starts it again)" : ""}</label>
       </div></div>`;
   }).join("");
 }
@@ -311,6 +204,7 @@ $("picks").addEventListener("change", (e) => {
   if (k === "found" && e.target.value) { state.program[t] = e.target.value; renderPicks(); }
   if (k === "program") state.program[t] = e.target.value.trim();
   if (k === "start") state.start[t] = e.target.checked;
+  if (k === "band") state.band[t] = e.target.value;
 });
 $("picks").addEventListener("input", (e) => {
   const t = e.target.closest("[data-t]")?.dataset.t;
@@ -335,7 +229,7 @@ function request() {
     replace: state.replace,
     modems: MODEMS.filter((m) => state.use[m.key]).map((m) => ({
       type: m.type, program: state.program[m.key] || "", start_with_mux: !!state.start[m.key],
-      catalog_id: m.catalog || null, settings_file: (m.catalog && state.sfile[m.key]) || null,
+      catalog_id: m.catalog || null, settings_file: (m.catalog && state.sfile[m.key]) || null, band: state.band[m.key] || null,
     })),
   };
 }
@@ -344,6 +238,8 @@ $("next2").addEventListener("click", async () => {
   if (!req.modems.length) { banner("warn", "Tick at least one modem."); return; }
   const missing = MODEMS.find((m) => state.use[m.key] && !state.program[m.key]);
   if (missing) { banner("warn", `Pick the ${missing.label} program, or untick ${missing.label}.`); return; }
+  const unsaid = MODEMS.find((m) => state.use[m.key] && m.type === "generic-vara" && !state.band[m.key]);
+  if (unsaid) { banner("warn", `Choose HF or FM for ${unsaid.label}.`); return; }
   await check();
 });
 
@@ -372,10 +268,12 @@ function choicesHtml(m) {
   }).join("");
   return `<label class="f">Settings file<select class="mono" data-sfile="${esc(keyOf(m))}">${m.file ? "" : `<option value="">Pick one…</option>`}${opts}</select></label>`;
 }
+// A note to read before Apply (Data2G's can wait for step 4).
+const tells = (m) => m.note && (m.catalog_id || m.type === "ardop");
 function changesHtml(m) {
-  if (m.manual) return choicesHtml(m) + `<div class="box warn">${esc(m.manual)}</div>`;
+  if (m.manual) return choicesHtml(m) + `<div class="box warn">${esc(m.manual)}</div>` + (tells(m) ? `<div class="box info">${esc(m.note)}</div>` : "");
   const made = m.copy_from ? `<br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>, with:` : "";
-  if (m.catalog_id && m.note) return `<div class="box info">${esc(m.note)}</div>` + changesHtml({ ...m, note: null });
+  if (tells(m)) return `<div class="box info">${esc(m.note)}</div>` + changesHtml({ ...m, note: null });
   if (m.file && !m.changes.length && m.copy_from) return `<span class="mono">${esc(m.file)}</span><br>a new file, a copy of <span class="mono">${esc(m.copy_from)}</span>`;
   if (m.file && !m.changes.length) return `<span class="mono">${esc(m.file)}</span><br>already set: nothing to change`;
   if (m.file) return `<span class="mono">${esc(m.file)}</span>${made}<br>` + m.changes.map((c) => `${esc(c.key)}: ${c.old == null ? "(not set)" : esc(c.old)} → <b>${esc(c.new)}</b>`).join("<br>");
@@ -392,9 +290,10 @@ function renderPlan() {
     <tr><td>VarAC (${esc(p.callsign)}), as its VARA modem</td><td class="num">${p.varac_cmd_port}</td><td class="num">${p.varac_data_port}</td><td class="num">${p.varac_kiss_port}</td></tr></table>`;
   h += `<h3 style="font-size:14px;margin:10px 0 0">Modems</h3>
     <table class="plan"><tr><th>Modem</th><th>Command</th><th>Data</th><th>KISS</th><th>Its settings</th></tr>` +
-    p.modems.map((m) => `<tr><td><b>${esc(m.name)}</b><br><span class="mono">${esc(m.program)}</span>${m.start_with_mux ? "<br>starts with the mux" : ""}${m.args ? `<br>arguments: <span class="mono">${esc(m.args)}</span>` : ""}</td>
-      <td class="num">${m.cmd_port}</td><td class="num">${m.data_port}</td><td class="num">${m.kiss_port}</td><td>${m.manual ? "" : choicesHtml(m)}${changesHtml(m)}</td></tr>`).join("") + "</table>";
+    p.modems.map((m) => `<tr><td><b>${esc(m.name)}</b>${m.band ? ` (${esc(m.band.toUpperCase())})` : ""}<br><span class="mono">${esc(m.program)}</span>${m.start_with_mux ? "<br>starts with the mux" : ""}${m.args ? `<br>arguments: <span class="mono">${esc(m.args)}</span>` : ""}</td>
+      <td class="num">${m.cmd_port}</td><td class="num">${m.data_port}</td><td class="num">${m.kiss_port ?? "none"}</td><td>${m.manual ? "" : choicesHtml(m)}${changesHtml(m)}</td></tr>`).join("") + "</table>";
   h += `<p class="hint">TX modem at start-up: ${esc(p.modems[0].name)} (change it on the status page). ${p.modems.length > 1 ? "All the modems listen for calls (Trimode)." : ""}</p>`;
+  h += `<p class="hint">Version answer, for every callsign in this file: ${esc(p.version)}. It is what VarAC is told when it asks a modem other than VARA for its version. You can change it on the configuration page.</p>`;
   $("plan").innerHTML = h;
   $("replace")?.addEventListener("change", (e) => { state.replace = e.target.checked; updateApply(); });
   document.querySelectorAll("[data-sfile]").forEach((sel) => sel.addEventListener("change", () => { state.sfile[sel.dataset.sfile] = sel.value; check(); }));
@@ -431,9 +330,9 @@ function renderResult(d) {
   for (const m of p.modems) {
     if (m.manual) todo.push(`${esc(m.name)}: ${esc(m.manual)}`);
     else if (m.settings_file) todo.push(`${esc(m.name)} for ${esc(p.callsign)} uses the settings file <span class="mono">${esc(m.settings_file)}</span>: the configuration page sets its ports there. Start ${esc(m.name)} so that it runs those settings (in Aether, the radio they belong to).`);
-    else if (m.note) todo.push(`${esc(m.name)}: ${esc(m.note)}`);
+    if (m.note) todo.push(`${esc(m.name)}: ${esc(m.note)}`);
     const failed = d.files.find((f) => f.modem === m.name && f.error);
-    if (failed) todo.push(`${esc(m.name)}: set its ports by hand: command ${m.cmd_port}, KISS ${m.kiss_port}.`);
+    if (failed) todo.push(`${esc(m.name)}: set its ports by hand: command ${m.cmd_port}${m.kiss_port ? `, KISS ${m.kiss_port}` : ""}.`);
   }
   const other = !sameFile(p.file, info.config);
   todo.push(`Restart the multiplexer to start using the new settings (the button below)${other ? `: it restarts from <span class="mono">${esc(p.file)}</span>` : ""}. Modems already running keep their old ports until you close and start them again.`);
@@ -473,13 +372,13 @@ const sameFile = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === Stri
     $("use-current").hidden = false;
     $("use-current").textContent = info.exists ? "Use the current file" : "Use " + info.config.replace(/^.*[\\/]/, "");
     if (info.setup) {
-      document.querySelectorAll(".nav-link").forEach((a) => { a.hidden = true; });
+      document.querySelector("nav").hidden = true;
       banner("info", `Welcome. There is no configuration file yet (${info.config}), so the multiplexer started this wizard. Set up your callsign and modems, then restart it from the last step.`);
     }
   } catch {}
   try {
     const s = await (await fetch("/api/status", { cache: "no-store" })).json();
-    $("build").innerHTML = buildHtml(s);
+    showBuild(s);
   } catch {}
   try {
     const j = await post("/api/wizard/find", {});
@@ -492,12 +391,6 @@ const sameFile = (a, b) => String(a).replace(/\//g, "\\").toLowerCase() === Stri
   if (!$("step2").hidden) renderPicks();
 })();
 $("call").focus();
-(() => {
-  const bar = document.querySelector(".bottom");
-  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
-  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
-  fit();
-})();
 </script>
 </body>
 </html>

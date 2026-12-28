@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connect-screen",
+  "description": "The app's own connect screen may call the app's two commands. There is no \"remote\" entry, so the multiplexer's pages (or any other site) may call nothing.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": ["allow-start-info", "allow-connect"]
+}

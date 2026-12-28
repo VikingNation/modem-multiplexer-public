@@ -1,7 +1,7 @@
 //! The setup wizard (`/wizard`, docs/05 section 7.6). From a callsign and the modem programs
 //! to put behind it, it plans a station with free ports, writes those ports into the modems'
 //! own settings files (VARA.ini, mercury.ini; Data2G gets a settings file per callsign, a copy
-//! of its data2g.conf, given with --config) and adds the station to the mux's file. Every file
+//! of its data2g.conf, given with --config; ARDOP_Win TNC.ini) and adds the station to the mux's file. Every file
 //! it changes is backed up first.
 //!
 //! Other modems come from the modem catalog (docs/08): any `generic-vara` modem there can be
@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, ModemType};
+use crate::config::{Band, Config, Fixups, ModemType, VersionAnswer, VersionConfig, VARA_FM_VERSIONS, VARA_HF_VERSIONS};
 use crate::settings::{self, ModemForm, StationForm};
 
 /// A callsign, upper-cased: a prefix of 1 to 3 letters and digits with at least one letter,
@@ -75,6 +75,9 @@ pub struct WizardModem {
     /// wizard picks one.
     #[serde(default)]
     pub settings_file: Option<String>,
+    /// HF or FM: asked for a modem whose type doesn't tell (Aether).
+    #[serde(default)]
+    pub band: Option<Band>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +93,10 @@ pub struct Plan {
     pub varac_data_port: u16,
     pub varac_kiss_port: u16,
     pub modems: Vec<PlanModem>,
+    /// The file's version answer after applying, in words.
+    pub version: String,
+    #[serde(skip)]
+    version_cfg: VersionConfig,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,7 +107,8 @@ pub struct PlanModem {
     pub program: String,
     pub cmd_port: u16,
     pub data_port: u16,
-    pub kiss_port: u16,
+    /// None: ARDOP has no KISS port.
+    pub kiss_port: Option<u16>,
     pub args: String,
     pub start_with_mux: bool,
     /// The modem's own settings file the wizard changes, and the changes (empty: none needed).
@@ -120,6 +128,8 @@ pub struct PlanModem {
     /// A catalog modem's settings files found (its usual one and those of the same name below
     /// it, such as Aether's radios), to pick from.
     pub choices: Vec<FileChoice>,
+    /// HF or FM, for a modem whose type doesn't tell.
+    pub band: Option<Band>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -143,6 +153,7 @@ fn type_label(k: ModemType) -> &'static str {
         ModemType::Vara => "VARA",
         ModemType::Mercury => "Mercury",
         ModemType::Data2g => "Data2G",
+        ModemType::Ardop => "ARDOP",
         ModemType::GenericVara => "Modem",
         ModemType::Auto => "Modem",
     }
@@ -193,6 +204,7 @@ fn settings_file(kind: ModemType, program: &Path) -> Option<PathBuf> {
     match kind {
         ModemType::Vara => Some(dir.join(format!("{}.ini", program.file_stem()?.to_string_lossy()))),
         ModemType::Mercury => Some(dir.join("mercury.ini")),
+        ModemType::Ardop => Some(dir.join("ARDOP_Win TNC.ini")),
         ModemType::Data2g => {
             let own = dir.join("data2g.conf");
             if own.is_file() {
@@ -209,11 +221,22 @@ fn data2g_conf(base: &Path, call: &str) -> PathBuf {
     base.parent().unwrap_or(Path::new("")).join(format!("data2g-{call}-modem-mux.conf"))
 }
 
+/// ARDOP_Win.exe, also with its version in the name (ARDOP_Win.1.9.4.612.exe).
+fn is_ardop_win(program: &Path) -> bool {
+    program.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("ardop_win"))
+}
+
+/// Winlink Express installs ARDOP_Win in its own folder and uses it from there.
+fn in_winlink_folder(program: &Path) -> bool {
+    program.parent().is_some_and(|d| d.join("RMS Express.exe").is_file())
+}
+
 /// The section of the settings file that holds the ports.
 fn ini_section(kind: ModemType) -> &'static str {
     match kind {
         ModemType::Vara => "Setup",
         ModemType::Data2g => "General",
+        ModemType::Ardop => "ARDOP_Win TNC",
         _ => "main",
     }
 }
@@ -298,12 +321,12 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
             Some(id) => {
                 let e = entry(m).with_context(|| format!("{id} isn't a modem in the catalog"))?;
                 if e.driver != ModemType::GenericVara {
-                    bail!("{}: the wizard sets it up as VARA, Mercury or Data2G", e.name);
+                    bail!("{}: the wizard sets it up as VARA, Mercury, Data2G or ARDOP", e.name);
                 }
                 e.name.clone()
             }
-            None if matches!(m.kind, ModemType::Vara | ModemType::Mercury | ModemType::Data2g) => type_label(m.kind).to_string(),
-            None => bail!("the wizard sets up VARA, Mercury, Data2G and the modems in the catalog"),
+            None if matches!(m.kind, ModemType::Vara | ModemType::Mercury | ModemType::Data2g | ModemType::Ardop) => type_label(m.kind).to_string(),
+            None => bail!("the wizard sets up VARA, Mercury, Data2G, ARDOP and the modems in the catalog"),
         };
         if !kinds.insert(label.to_lowercase()) {
             bail!("one {label} per callsign");
@@ -314,6 +337,10 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
         }
         if !Path::new(p).is_file() {
             bail!("{label}: {p} is not there");
+        }
+        // ardopcf takes its port and sound devices on the command line and has no settings file.
+        if m.kind == ModemType::Ardop && !is_ardop_win(Path::new(p)) {
+            bail!("ARDOP: the wizard sets up ARDOP_Win.exe. Add another ARDOP, such as ardopcf, on the configuration page");
         }
     }
     let cfg = load_target(&path)?;
@@ -382,10 +409,11 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
         };
         used.extend([cmd, cmd + 1]);
         let kiss = match prev.and_then(|p| p.kiss_port) {
-            Some(k) => k,
-            None => (0..200u16).map(|i| 18100 + i).find(|&k| free(k, &used)).context("no free KISS port from 18100")?,
+            _ if m.kind == ModemType::Ardop => None,
+            Some(k) => Some(k),
+            None => Some( (0..200u16).map(|i| 18100 + i).find(|&k| free(k, &used)).context("no free KISS port from 18100")?),
         };
-        used.insert(kiss);
+        used.extend(kiss);
         let mut pm = PlanModem {
             name: name.clone(),
             kind: m.kind,
@@ -403,9 +431,14 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
             catalog_id: None,
             settings_file: None,
             choices: Vec::new(),
+            band: None,
         };
         if let Some(e) = cat {
             pm.kind = e.driver;
+            pm.band = m.band.or_else(|| prev.and_then(|p| p.band));
+            if pm.band.is_none() {
+                bail!("choose HF or FM for {name}");
+            }
             pm.catalog_id = Some(e.id.clone());
             let chosen = m.settings_file.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
             let chosen = chosen.or_else(|| prev.and_then(|p| p.settings_file.clone()));
@@ -437,16 +470,19 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
             }
             _ => settings_file(kind, Path::new(&program)).with_context(|| format!("{program}: no folder"))?,
         };
+        let kiss = kiss.unwrap_or_default(); // not used for ARDOP
         let section = ini_section(kind);
         let mut want: Vec<(&str, String)> = match kind {
             ModemType::Vara => vec![("TCP Command Port", cmd.to_string()), ("KISS Port", kiss.to_string())],
             ModemType::Data2g => vec![("command_port", cmd.to_string()), ("kiss_port", kiss.to_string()), ("mycall", call.clone())],
+            ModemType::Ardop => vec![("TCPIP Port", cmd.to_string())],
             _ => vec![("arq_tcp_base_port", cmd.to_string()), ("broadcast_tcp_port", kiss.to_string())],
         };
         pm.file = Some(file.display().to_string());
         pm.copy_from = copy_from.as_ref().map(|f| f.display().to_string());
         let by_hand = match kind {
             ModemType::Vara => format!("in {name}'s Settings, VARA Setup: TCP command port {cmd}, KISS port {kiss}"),
+            ModemType::Ardop => format!("in ARDOP_Win's TNC setup: TCPIP Port# {cmd}"),
             _ => format!("in mercury.ini, [main]: arq_tcp_base_port = {cmd}, broadcast_tcp_port = {kiss}"),
         };
         if kind == ModemType::Data2g {
@@ -455,10 +491,23 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
                 file.display()
             ));
         }
+        if kind == ModemType::Ardop {
+            // On the command line too: without it, every ARDOP_Win also listens on port 8517.
+            pm.args = format!("TCPIP {cmd} 127.0.0.1");
+            if in_winlink_folder(Path::new(&program)) {
+                pm.note = Some(
+                    "This is Winlink Express's own ARDOP_Win, and its port will be changed: Winlink Express may no longer reach it. To keep Winlink Express as it is, copy ARDOP_Win.exe to a folder of its own (for example C:\\ARDOP), start the copy once to set its sound card, close it, then go back and pick the copy.".into(),
+                );
+            }
+        }
         let text = match &copy_from {
             Some(src) => std::fs::read_to_string(src).ok(),
             None => std::fs::read_to_string(&file).ok(),
         };
+        if kind == ModemType::Data2g {
+            let before = prev.map_or("", |p| p.args.as_str());
+            pm.args.push_str(&kiss_width_args(before, text.as_deref().unwrap_or(""), &cfg.fixups.data2g_broadcast_mode));
+        }
         match text {
             None if kind == ModemType::Data2g => {
                 pm.manual = Some(format!(
@@ -506,11 +555,37 @@ pub fn plan_with(base: &Path, req: &WizardReq, in_use: &dyn Fn(u16) -> bool) -> 
         }
         modems.push(pm);
     }
+    let (version_cfg, version) = version_plan(&cfg, old.map(|s| s.name.as_str()), &modems);
     Ok(Plan {
         callsign: call,
         file: path.display().to_string(),
         new_file: !path.exists(),
-        exists: old.is_some(), varac_cmd_port: vc, varac_data_port: vc + 1, varac_kiss_port: vk, modems })
+        exists: old.is_some(), varac_cmd_port: vc, varac_data_port: vc + 1, varac_kiss_port: vk, modems, version, version_cfg })
+}
+
+/// F24: what Data2G's arguments say about the width of its KISS broadcasts: ` --kiss-bw 500`.
+/// The user's own `--kiss-bw` and `--broadcast-mode` (in `before`, the arguments so far) are kept
+/// instead. Nothing if the settings file saves a broadcast mode, since Data2G doesn't start its
+/// modem with a saved mode wider than `--kiss-bw`, or if the mux is set not to ask for a 500 Hz mode.
+fn kiss_width_args(before: &str, settings: &str, mux_mode: &str) -> String {
+    let mut own = String::new();
+    let mut words = before.split_whitespace();
+    while let Some(w) = words.next() {
+        let (flag, value) = w.split_once('=').map_or((w, None), |(f, v)| (f, Some(v)));
+        if matches!(flag, "--kiss-bw" | "--broadcast-mode") {
+            if let Some(v) = value.or_else(|| words.next()) {
+                own.push_str(&format!(" {flag} {v}"));
+            }
+        }
+    }
+    if !own.is_empty() {
+        return own;
+    }
+    let saved = ini_get(settings, "General", "broadcast_mode").is_some_and(|v| !v.trim().is_empty());
+    if saved || !crate::data2g_modes::within_500_hz(mux_mode) {
+        return String::new();
+    }
+    " --kiss-bw 500".into()
 }
 
 /// The modem's programs (by file name) are those of a catalog entry.
@@ -523,11 +598,64 @@ fn norm_path(p: &str) -> String {
     p.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase()
 }
 
+/// The version answer a file gets from the wizard, and in words. One already chosen stays, with a
+/// VARA version added if a modem needs one. Otherwise "VARA compatible", which VarAC reads.
+fn version_plan(cfg: &Config, me: Option<&str>, modems: &[PlanModem]) -> (VersionConfig, String) {
+    let mut v = cfg.version.clone();
+    // The band of each modem that gets the answer; None: not said in the file.
+    let mut bands: Vec<(String, Option<Band>)> = Vec::new();
+    for st in cfg.stations.iter().filter(|s| Some(s.name.as_str()) != me) {
+        for m in st.modems.iter().filter(|m| m.kind != ModemType::Vara) {
+            bands.push((format!("{} {}", st.name, m.name), m.band.or(m.kind.usual_band())));
+        }
+    }
+    bands.extend(modems.iter().filter(|m| m.kind != ModemType::Vara).map(|m| (m.name.clone(), m.band.or(m.kind.usual_band()))));
+    if v.answer.is_none() {
+        // version_to_app changed by hand is a choice too.
+        if cfg.fixups.version_to_app != Fixups::default().version_to_app {
+            return (v, "as version_to_app in the file says".into());
+        }
+        if let Some((who, _)) = bands.iter().find(|(_, b)| b.is_none()) {
+            return (v, format!("left as it is: {who} doesn't say HF or FM yet. Choose it on the configuration page, then pick VARA compatible there"));
+        }
+        v.answer = Some(VersionAnswer::VaraCompatible);
+        v.vara_hf.get_or_insert_with(|| VARA_HF_VERSIONS[0].into());
+    }
+    if v.answer == Some(VersionAnswer::Modem) {
+        return (v, "each modem's own version, as chosen in the file".into());
+    }
+    for (band, key, newest) in [(Band::Hf, &mut v.vara_hf, VARA_HF_VERSIONS[0]), (Band::Fm, &mut v.vara_fm, VARA_FM_VERSIONS[0])] {
+        if key.as_deref().unwrap_or("").is_empty() && bands.iter().any(|(_, b)| *b == Some(band)) {
+            *key = Some(newest.into());
+        }
+    }
+    let said: Vec<String> = [("HF", &v.vara_hf), ("FM", &v.vara_fm)]
+        .into_iter()
+        .filter_map(|(b, n)| n.as_deref().filter(|n| !n.is_empty()).map(|n| format!("VARA {b} v{n}")))
+        .collect();
+    let text = format!("VARA compatible ({})", said.join(", "));
+    (v, text)
+}
+
+/// Aether keeps HF or FM in each radio's settings file (`[radio] air`). The wizard doesn't change
+/// it, but says so when it isn't what the user chose.
+fn aether_air_note(text: &str, band: Band) -> Option<String> {
+    let t: toml::Table = text.parse().ok()?;
+    let air = t.get("radio")?.get("air")?.as_str()?.to_lowercase();
+    let (want, other) = match band {
+        Band::Hf => ("HF", "fm"),
+        Band::Fm => ("FM", "hf"),
+    };
+    (air == other).then(|| {
+        format!("You chose {want}, but this Aether radio is set to {}. Change it in Aether, or go back and choose {0}.", other.to_uppercase())
+    })
+}
+
 /// A catalog modem's part of the plan: which settings file (`chosen`, else one no other station
 /// of `cfg` holds) and what writing its ports and callsign there would change.
 fn plan_catalog(pm: &mut PlanModem, e: &crate::catalog::CatalogModem, call: &str, chosen: Option<&str>, cfg: &Config, me: Option<&str>) {
     let name = e.name.clone();
-    let by_hand = format!("in {name}'s own settings: callsign {call}, command port {}, data port {}, KISS port {}", pm.cmd_port, pm.data_port, pm.kiss_port);
+    let by_hand = format!("in {name}'s own settings: callsign {call}, command port {}, data port {}, KISS port {}", pm.cmd_port, pm.data_port, pm.kiss_port.unwrap_or_default());
     let Some(settings) = &e.settings else {
         pm.manual = Some(format!("The catalog doesn't say where {name} keeps its settings: set them {by_hand}."));
         return;
@@ -606,7 +734,12 @@ fn plan_catalog(pm: &mut PlanModem, e: &crate::catalog::CatalogModem, call: &str
         pm.manual = Some(format!("{} is {h}'s settings file: pick another one for {call}.", file.display()));
         return;
     }
-    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: pm.cmd_port, data: pm.data_port, kiss: Some(pm.kiss_port) };
+    if let (true, Some(band)) = (e.id == "aether", pm.band) {
+        if let Some(n) = std::fs::read_to_string(&file).ok().and_then(|t| aether_air_note(&t, band)) {
+            pm.note = Some(pm.note.take().map_or(n.clone(), |old| format!("{old} {n}")));
+        }
+    }
+    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: pm.cmd_port, data: pm.data_port, kiss: pm.kiss_port };
     let plan = match crate::modemsettings::plan(settings, &file, &ports) {
         Ok(p) => p,
         Err(err) => {
@@ -637,7 +770,7 @@ fn write_catalog(base: &Path, m: &PlanModem, call: &str) -> Result<Option<String
     let e = st.modems.iter().find(|e| e.modem.id == id).with_context(|| format!("{id} isn't in the catalog"))?;
     let settings = e.modem.settings.as_ref().context("the catalog doesn't say where it keeps its settings")?;
     let file = m.file.as_deref().context("no settings file")?;
-    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: m.cmd_port, data: m.data_port, kiss: Some(m.kiss_port) };
+    let ports = crate::modemsettings::Ports { call: call.to_string(), cmd: m.cmd_port, data: m.data_port, kiss: m.kiss_port };
     let plan = crate::modemsettings::plan(settings, Path::new(file), &ports)?;
     crate::modemsettings::write(&plan)
 }
@@ -685,12 +818,14 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
                 host: "127.0.0.1".into(),
                 cmd_port: m.cmd_port,
                 data_port: None,
-                kiss_port: Some(m.kiss_port),
+                kiss_port: m.kiss_port,
                 program: Some(m.program.clone()),
                 args: m.args.clone(),
                 start_with_mux,
                 clear_sound_devices: prev.is_some_and(|o| o.clear_sound_devices),
+                burst_call: prev.is_some_and(|o| o.burst_call),
                 settings_file: if m.catalog_id.is_some() { m.settings_file.clone() } else { prev.and_then(|o| o.settings_file.clone()) },
+                band: m.band.or_else(|| prev.and_then(|o| o.band)),
                 fixups: None,
                 own_fixups: false,
             }
@@ -703,6 +838,7 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
         listen_cmd_port: plan.varac_cmd_port,
         listen_kiss_port: Some(plan.varac_kiss_port),
         tx_modem: modems.first().map(|m| m.name.clone()),
+        rig: None,
         relisten_guard_secs: if modems.len() > 1 { Some(old.and_then(|s| s.relisten_guard_secs).unwrap_or(3.0)) } else { None },
         modems,
     };
@@ -716,7 +852,7 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
         true => new_file_text(web_listen),
         false => std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
     };
-    let out = settings::edit(&text, &form)?;
+    let out = settings::edit_with(&text, &form, Some(&plan.version_cfg))?;
     let mut files = Vec::new();
     for m in plan.modems.iter().filter(|m| m.manual.is_none() && !m.changes.is_empty() && m.catalog_id.is_some()) {
         let r = write_catalog(base, m, &plan.callsign);
@@ -744,7 +880,7 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
             std::fs::write(path, out).with_context(|| format!("cannot write {}", path.display()))?;
             None
         }
-        false => settings::save(path, &form)?.backup,
+        false => settings::save(path, &form, Some(&plan.version_cfg))?.backup,
     };
     Ok(Applied { plan, backup, files })
 }
@@ -955,9 +1091,9 @@ mod tests {
             callsign: "n2call".into(),
             file: cfg.display().to_string(),
             modems: vec![
-                WizardModem { kind: ModemType::Vara, program: vara.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None },
-                WizardModem { kind: ModemType::Mercury, program: merc.display().to_string(), start_with_mux: false, catalog_id: None, settings_file: None },
-                WizardModem { kind: ModemType::Data2g, program: d2g.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None },
+                WizardModem { kind: ModemType::Vara, program: vara.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None, band: None },
+                WizardModem { kind: ModemType::Mercury, program: merc.display().to_string(), start_with_mux: false, catalog_id: None, settings_file: None, band: None },
+                WizardModem { kind: ModemType::Data2g, program: d2g.display().to_string(), start_with_mux: true, catalog_id: None, settings_file: None, band: None },
             ],
             replace: false,
         };
@@ -966,11 +1102,11 @@ mod tests {
         let plan = plan_with(&cfg, &req, &busy).unwrap();
         assert_eq!((plan.callsign.as_str(), plan.exists), ("N2CALL", false));
         assert_eq!((plan.varac_cmd_port, plan.varac_kiss_port), (8400, 8101));
-        let ports: Vec<(u16, u16)> = plan.modems.iter().map(|m| (m.cmd_port, m.kiss_port)).collect();
+        let ports: Vec<(u16, u16)> = plan.modems.iter().map(|m| (m.cmd_port, m.kiss_port.unwrap())).collect();
         assert_eq!(ports, vec![(18500, 18101), (18600, 18102), (18700, 18103)]);
         // Data2G: its own settings file for the callsign, beside D2G's data2g.conf, a copy of it.
         let own = dir.join("D2G").join("data2g-N2CALL-modem-mux.conf");
-        let d2g_args = format!("--config \"{}\" --web-port 8480", own.display());
+        let d2g_args = format!("--config \"{}\" --web-port 8480 --kiss-bw 500", own.display());
         assert_eq!(plan.modems[2].args, d2g_args);
         assert_eq!(plan.modems[1].changes.len(), 2, "{:?}", plan.modems[1].changes);
         assert_eq!(plan.modems[2].changes.len(), 3, "{:?}", plan.modems[2].changes);
@@ -1007,6 +1143,7 @@ mod tests {
         let again = WizardReq { replace: true, ..req.clone() };
         let p3 = plan_with(&cfg, &again, &|p| p == 18400 || p == 8400 || p == 18500).unwrap();
         assert!(p3.exists && p3.varac_cmd_port == 8400 && p3.modems.iter().all(|m| m.changes.is_empty() && m.manual.is_none()));
+        assert_eq!(p3.modems[2].args.matches("--kiss-bw").count(), 1, "not added twice: {}", p3.modems[2].args);
         // Another callsign can't take N2CALL's VARA.
         let other = WizardReq { callsign: "W1AW".into(), modems: vec![req.modems[0].clone()], ..req.clone() };
         assert!(plan_with(&cfg, &other, &busy).unwrap_err().to_string().contains("N2CALL's VARA"));
@@ -1028,6 +1165,8 @@ mod tests {
         assert!(text.contains("listen = \"127.0.0.1:8099\"") && text.contains("\r\n  [[station.modem]]\r\n  name = \"Data2G\""), "{text}");
         let c = Config::load(&dir.join("new.toml")).unwrap();
         assert_eq!((c.stations.len(), c.stations[0].name.as_str()), (1, "W1AW"));
+        assert_eq!(p.version, "VARA compatible (VARA HF v4.9.3)");
+        assert_eq!((c.version.answer, c.version.vara_hf.as_deref(), c.version.vara_fm), (Some(VersionAnswer::VaraCompatible), Some("4.9.3"), None));
         let w1aw = std::fs::read_to_string(dir.join("D2G").join("data2g-W1AW-modem-mux.conf")).unwrap();
         assert!(w1aw.contains("mycall=W1AW"), "{w1aw}");
         assert!(c.stations[0].modems[0].args.contains("data2g-W1AW-modem-mux.conf"));
@@ -1076,13 +1215,18 @@ mod tests {
             start_with_mux: false,
             catalog_id: Some("radio".into()),
             settings_file: None,
+            band: Some(Band::Fm),
         };
         let req = WizardReq { callsign: "N1CALL".into(), file: cfg.display().to_string(), modems: vec![modem.clone()], replace: false };
         let free = |_: u16| false;
+        // HF or FM must be said.
+        let unsaid = WizardReq { modems: vec![WizardModem { band: None, ..modem.clone() }], ..req.clone() };
+        assert!(plan_with(&cfg, &unsaid, &free).unwrap_err().to_string().contains("choose HF or FM for Radio"));
         let plan = plan_with(&cfg, &req, &free).unwrap();
+        assert!(plan.version.starts_with("left as it is: N0CALL Radio"), "{}", plan.version);
         let m = &plan.modems[0];
         assert!(m.manual.is_none(), "{m:?}");
-        assert_eq!((m.name.as_str(), m.cmd_port, m.kiss_port), ("Radio", 18400, 18101));
+        assert_eq!((m.name.as_str(), m.cmd_port, m.kiss_port), ("Radio", 18400, Some(18101)));
         assert_eq!(m.file.as_deref(), Some(third.display().to_string().as_str()), "N0CALL's file is skipped");
         assert_eq!(m.settings_file, m.file);
         assert_eq!(m.choices.len(), 2);
@@ -1103,6 +1247,14 @@ mod tests {
         let st = c.stations.iter().find(|s| s.name == "N1CALL").unwrap();
         assert_eq!(st.modems[0].kind, ModemType::GenericVara);
         assert_eq!(st.modems[0].settings_file.as_deref(), Some(third.display().to_string().as_str()));
+        assert_eq!((st.modems[0].band, c.version.answer), (Some(Band::Fm), None));
+
+        // A new file: VARA compatible, with a VARA FM version for the FM modem.
+        let new = WizardReq { file: "fm.toml".into(), ..req.clone() };
+        apply_with(&cfg, &new, "127.0.0.1:8088", &free).unwrap();
+        let v = Config::load(&dir.join("fm.toml")).unwrap().version;
+        assert_eq!(v.answer, Some(VersionAnswer::VaraCompatible));
+        assert_eq!((v.vara_hf.as_deref(), v.vara_fm.as_deref()), (Some("4.9.3"), Some("4.4.3")));
 
         // A third callsign: both files are taken, so it is told to add one.
         let w = WizardReq { callsign: "W1AW".into(), ..req.clone() };
@@ -1112,5 +1264,103 @@ mod tests {
         let bad = WizardReq { modems: vec![WizardModem { catalog_id: Some("nope".into()), ..modem }], ..req };
         assert!(plan_with(&cfg, &bad, &free).unwrap_err().to_string().contains("isn't a modem in the catalog"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ardop_win_beside_vara() {
+        let dir = std::env::temp_dir().join(format!("mux-wiz-ardop-{}", std::process::id()));
+        let folder = dir.join("ARDOP");
+        std::fs::create_dir_all(&folder).unwrap();
+        let vara = dir.join("VARA.exe");
+        std::fs::write(&vara, "").unwrap();
+        std::fs::write(dir.join("VARA.ini"), "[Setup]\r\nTCP Command Port=8300\r\nKISS Port=8100\r\n").unwrap();
+        let exe = folder.join("ARDOP_Win.exe");
+        std::fs::write(&exe, "").unwrap();
+        let ini = folder.join("ARDOP_Win TNC.ini");
+        let cfg = dir.join("mux.toml");
+        let pick = |kind, p: &Path, start| WizardModem {
+            kind, program: p.display().to_string(), start_with_mux: start, catalog_id: None, settings_file: None, band: None,
+        };
+        let req = WizardReq {
+            callsign: "N0CALL".into(),
+            file: cfg.display().to_string(),
+            modems: vec![pick(ModemType::Vara, &vara, false), pick(ModemType::Ardop, &exe, true)],
+            replace: false,
+        };
+        let free = |_: u16| false;
+        // Never started: no settings file to change.
+        assert!(plan_with(&cfg, &req, &free).unwrap().modems[1].manual.as_deref().unwrap().contains("start ARDOP once"));
+        // As ARDOP_Win writes it: a byte order mark on a line of its own.
+        let was = "\u{feff}\r\n[ARDOP_Win TNC]\r\nARQBandwidth=2400MAX\r\nTCPIP Port=8515\r\nTCPIP Address=127.0.0.1\r\n\r\n[Monitor]\r\nTop=1\r\n";
+        std::fs::write(&ini, was).unwrap();
+        let p = plan_with(&cfg, &req, &free).unwrap();
+        let m = &p.modems[1];
+        assert_eq!((m.name.as_str(), m.cmd_port, m.kiss_port, m.args.as_str()), ("ARDOP", 18400, None, "TCPIP 18400 127.0.0.1"));
+        assert!(m.manual.is_none() && m.note.is_none(), "{m:?}");
+        assert_eq!(m.changes, vec![Change { key: "TCPIP Port".into(), old: Some("8515".into()), new: "18400".into() }]);
+        assert_eq!(p.version, "VARA compatible (VARA HF v4.9.3)");
+        // Running: its file is left alone.
+        let p = plan_with(&cfg, &req, &|p| p == 8515).unwrap();
+        assert!(p.modems[1].manual.as_deref().unwrap().contains("ARDOP looks to be running"));
+
+        let done = apply_with(&cfg, &req, "127.0.0.1:8088", &free).unwrap();
+        assert!(done.files.len() == 2 && done.files.iter().all(|f| f.error.is_none() && f.backup.is_some()), "{:?}", done.files);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), was.replace("8515", "18400"));
+        let c = Config::load(&cfg).unwrap();
+        let a = &c.stations[0].modems[1];
+        assert_eq!((a.kind, a.cmd_port, a.kiss_port, a.start_with_mux), (ModemType::Ardop, 18400, None, true));
+        assert_eq!(a.args, "TCPIP 18400 127.0.0.1");
+        // Set up again: the same ports, nothing to change.
+        let again = WizardReq { replace: true, ..req.clone() };
+        let m = &plan_with(&cfg, &again, &|p| p == 18400).unwrap().modems[1];
+        assert!(m.cmd_port == 18400 && m.changes.is_empty() && m.manual.is_none(), "{m:?}");
+        // One copy per callsign.
+        let other = WizardReq { callsign: "N1CALL".into(), modems: vec![req.modems[1].clone()], ..req.clone() };
+        assert!(plan_with(&cfg, &other, &free).unwrap_err().to_string().contains("N0CALL's ARDOP"));
+        // Winlink Express's own copy: a warning.
+        std::fs::write(folder.join("RMS Express.exe"), "").unwrap();
+        assert!(plan_with(&cfg, &again, &free).unwrap().modems[1].note.as_deref().unwrap().contains("Winlink Express"));
+        // ardopcf isn't set up here.
+        let cf = folder.join("ardopcf.exe");
+        std::fs::write(&cf, "").unwrap();
+        let r = WizardReq { modems: vec![pick(ModemType::Ardop, &cf, true)], ..again };
+        assert!(plan_with(&cfg, &r, &free).unwrap_err().to_string().contains("configuration page"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_version_answer_already_chosen_stays() {
+        let cfg = |t: &str| toml::from_str::<Config>(t).unwrap();
+        let own = cfg("[version]\nanswer = \"modem\"\n");
+        assert_eq!(version_plan(&own, None, &[]).0, own.version);
+        let older = cfg("[version]\nanswer = \"vara-compatible\"\nvara_hf = \"4.9.1\"\n");
+        assert_eq!(version_plan(&older, None, &[]), (older.version.clone(), "VARA compatible (VARA HF v4.9.1)".into()));
+        let off = cfg("[fixups]\nversion_to_app = \"\"\n");
+        assert_eq!(version_plan(&off, None, &[]).0.answer, None);
+        assert_eq!(version_plan(&cfg(""), None, &[]).0.answer, Some(VersionAnswer::VaraCompatible));
+    }
+
+    #[test]
+    fn says_when_aether_is_set_to_the_other_band() {
+        let hf = "callsign = \"N0CALL\"\n[radio]\nair = \"hf\"\n";
+        assert!(aether_air_note(hf, Band::Fm).unwrap().starts_with("You chose FM, but this Aether radio is set to HF."));
+        assert_eq!(aether_air_note(hf, Band::Hf), None);
+        assert_eq!(aether_air_note("callsign = \"N0CALL\"\n", Band::Fm), None);
+    }
+
+    #[test]
+    fn f24_kiss_bw_500_in_data2gs_arguments() {
+        let narrow = "n10-qpsk-r1/5";
+        let conf = "[General]\nbroadcast_mode=\nkiss_port=18102\n";
+        assert_eq!(kiss_width_args("", conf, narrow), " --kiss-bw 500");
+        assert_eq!(kiss_width_args("--config \"C:\\d2g.conf\"", "", narrow), " --kiss-bw 500");
+        // The user's own choice stays, and isn't doubled.
+        assert_eq!(kiss_width_args("--kiss-bw 500", conf, narrow), " --kiss-bw 500");
+        assert_eq!(kiss_width_args("--config x --kiss-bw=2400 --web-port 8480", conf, narrow), " --kiss-bw 2400");
+        assert_eq!(kiss_width_args("--broadcast-mode qpsk-r1/3", conf, narrow), " --broadcast-mode qpsk-r1/3");
+        // A mode saved in Data2G's file, a wide mode wanted from the mux, or F24 off.
+        assert_eq!(kiss_width_args("", "[General]\nbroadcast_mode=qpsk-r1/5\n", narrow), "");
+        assert_eq!(kiss_width_args("", conf, "qpsk-r1/5"), "");
+        assert_eq!(kiss_width_args("", conf, ""), "");
     }
 }

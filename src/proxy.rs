@@ -14,8 +14,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
-use crate::config::Station;
-use crate::core::{Core, Event, ModemSpec, Out, Port};
+use crate::ardop::{Ardop, ALIVE_SECS};
+use crate::config::{ModemType, Station, VersionReply};
+use crate::core::{Core, Event, Modem, ModemSpec, Out, Port};
 use crate::hub::{self, Connections, Control, Counters, Hub, InstanceStatus, Level};
 use crate::saved::TxMemory;
 use crate::traffic::Traffic;
@@ -39,6 +40,8 @@ enum Ev {
     ModemOpened { m: usize, port: Port, gen: u64, writer: mpsc::UnboundedSender<Vec<u8>>, addr: String },
     Modem { m: usize, port: Port, gen: u64, bytes: Vec<u8>, at: Instant },
     ModemClosed { m: usize, port: Port, gen: u64, why: String },
+    /// The version a modem's program file gives, read in the background.
+    ProgramVersion { m: usize, version: String },
 }
 
 /// Run one station until its actor ends. Every task it starts is owned by `tasks`, so
@@ -58,9 +61,16 @@ pub async fn run_station(
         .iter()
         .map(|(m, fx)| ModemSpec { name: m.name.clone(), modem: m.kind.modem(), fx: fx.clone(), listen: m.listen })
         .collect();
+    // ARDOP modems talk through a translator (src/ardop.rs); the others as they are.
+    let ardop: Vec<Option<Ardop>> =
+        st.modems.iter().map(|(m, _)| (m.kind == ModemType::Ardop).then(|| Ardop::with_burst(m.burst_call))).collect();
     let mut core = Core::with_modems(st.fixups.clone(), specs, st.tx);
     if let Some(g) = st.relisten_guard_secs {
         core.set_relisten_guard(g);
+    }
+    core.set_version_replies(&st.version_replies);
+    for (m, _) in ardop.iter().enumerate().filter(|(_, a)| a.is_some()) {
+        core.hold_kiss_in_session(m);
     }
     let modem_addrs: Vec<String> = st
         .modems
@@ -79,6 +89,7 @@ pub async fn run_station(
         counters: Counters::default(),
         version: None,
         modem_last_rx: None,
+        rig: None,
     });
     let (ev_tx, ev_rx) = mpsc::channel::<Ev>(1024);
     let mut tasks = JoinSet::new();
@@ -95,7 +106,8 @@ pub async fn run_station(
     }
     for (m, (mc, _)) in st.modems.iter().enumerate() {
         let mut ports = vec![(Port::Cmd, mc.cmd_port), (Port::Data, mc.data_port())];
-        if st.listen_kiss_port.is_some() {
+        // ARDOP has no KISS port: its broadcasts use the other two (src/ardop_fec.rs).
+        if st.listen_kiss_port.is_some() && mc.kind != ModemType::Ardop {
             ports.extend(mc.kiss_port.map(|k| (Port::Kiss, k)));
         }
         for (port, mp) in ports {
@@ -104,9 +116,23 @@ pub async fn run_station(
             tasks.spawn(modem_loop(name.clone(), m, port, addr, ev_tx.clone()));
         }
     }
+    // Mercury's own answer doesn't give its version: read it from the program, for the client.
+    for (m, (mc, _)) in st.modems.iter().enumerate() {
+        let compatible = matches!(st.version_replies.get(m), Some(VersionReply::Compatible(_)));
+        let Some(path) = mc.program.clone().filter(|_| compatible && mc.kind.modem().is_none_or(|k| k == Modem::Mercury)) else {
+            continue;
+        };
+        let (kind, ev_tx) = (mc.kind, ev_tx.clone());
+        tasks.spawn(async move {
+            let v = tokio::task::spawn_blocking(move || crate::launcher::program_version(path.trim(), kind)).await;
+            if let Ok(Some(version)) = v {
+                let _ = ev_tx.send(Ev::ProgramVersion { m, version }).await;
+            }
+        });
+    }
     drop(ev_tx);
 
-    actor(name, core, reset, ev_rx, ctrl_rx, traffic, hub, tx_memory).await;
+    actor(name, core, ardop, reset, ev_rx, ctrl_rx, traffic, hub, tx_memory).await;
     drop(tasks);
     Ok(())
 }
@@ -250,8 +276,11 @@ fn event_level(e: &Event) -> Level {
         | Event::AbortFallback { .. }
         | Event::ModemSilent { .. }
         | Event::ListenModeFailed(_)
+        | Event::Data2gBroadcastRefused { .. }
         | Event::BroadcastTooLong { .. }
+        | Event::BroadcastDropped { .. }
         | Event::SessionModemLost { .. }
+        | Event::CallNotSent { .. }
         | Event::SecondModemKeyed { .. }
         | Event::PttStuck { .. }
         | Event::CallOnOtherModem { .. }
@@ -276,6 +305,43 @@ fn note(hub: &Hub, name: &str, level: Level, text: String) {
 
 type Conns<T> = HashMap<Port, (u64, mpsc::UnboundedSender<T>)>;
 
+/// Bytes an ARDOP modem's translator made for Core (in VARA's format), logged as such.
+fn to_core(core: &mut Core, traffic: &Traffic, tag: Option<&str>, m: usize, port: Port, at: Instant, b: &[u8]) -> Vec<Out> {
+    traffic.bytes(port, "ardop>core", tag, b);
+    match port {
+        Port::Cmd => core.modem_cmd(m, at, b),
+        Port::Data => core.modem_data(m, at, b),
+        Port::Kiss => core.modem_kiss(m, at, b),
+    }
+}
+
+/// What an ARDOP translator sends its modem of its own accord: after a line from ARDOP, or on the
+/// keepalive timer.
+fn ardop_send(traffic: &Traffic, tag: Option<&str>, conns: &Conns<Vec<u8>>, out: Vec<(Port, Vec<u8>)>) {
+    for (p, b) in out {
+        traffic.bytes(p, "mux>modem", tag, &b);
+        if let Some((_, w)) = conns.get(&p) {
+            let _ = w.send(b);
+        }
+    }
+}
+
+/// The ARDOP translator's notes: the log (debug) and the traffic log.
+fn ardop_notes(hub: &Hub, name: &str, traffic: &Traffic, tag: Option<&str>, notes: &[String]) {
+    for n in notes {
+        traffic.modem_note(tag, n);
+        // What didn't go out (CQ, broadcasts) and ARDOP's faults are worth seeing.
+        let level = if n.contains("not transmitted") {
+            Level::Warn
+        } else if n.contains("has no") || n.contains("FAULT") || n.contains("WRONG") {
+            Level::Info
+        } else {
+            Level::Debug
+        };
+        note(hub, name, level, n.clone());
+    }
+}
+
 fn is_current<T>(conns: &Conns<T>, port: Port, gen: u64) -> bool {
     conns.get(&port).is_some_and(|(g, _)| *g == gen)
 }
@@ -292,6 +358,7 @@ fn conn_flags<T>(conns: &Conns<T>) -> Connections {
 async fn actor(
     name: String,
     mut core: Core,
+    mut ardop: Vec<Option<Ardop>>,
     reset_on_modem_close: bool,
     mut ev_rx: mpsc::Receiver<Ev>,
     mut ctrl_rx: mpsc::UnboundedReceiver<Control>,
@@ -307,6 +374,10 @@ async fn actor(
     let mut apps: Conns<AppMsg> = HashMap::new();
     let mut modems: Vec<Conns<Vec<u8>>> = vec![HashMap::new(); names.len()];
     let any_modem = |modems: &Vec<Conns<Vec<u8>>>| modems.iter().any(|c| c.contains_key(&Port::Cmd));
+    // ARDOP has no IAMALIVE of its own (src/ardop.rs).
+    let has_ardop = ardop.iter().any(Option::is_some);
+    let mut alive = tokio::time::interval(Duration::from_secs(ALIVE_SECS));
+    alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let wake = core
             .next_deadline()
@@ -325,7 +396,14 @@ async fn actor(
                             ));
                             continue;
                         }
-                        let outs = if port == Port::Cmd { core.app_cmd_reset(Instant::now()) } else { Vec::new() };
+                        let outs = match port {
+                            Port::Cmd => core.app_cmd_reset(Instant::now()),
+                            Port::Kiss => {
+                                core.app_kiss_opened();
+                                Vec::new()
+                            }
+                            Port::Data => Vec::new(),
+                        };
                         let msg = match apps.insert(port, (gen, writer)) {
                             Some((_, old)) => {
                                 let _ = old.send(AppMsg::Close { reset: false });
@@ -354,6 +432,13 @@ async fn actor(
                         if port == Port::Cmd { core.app_cmd_closed(Instant::now()) } else { Vec::new() }
                     }
                     Ev::ModemOpened { m, port, gen, writer, addr } => {
+                        // ARDOP: its start-up commands go first, before Core's setup.
+                        if let (Port::Cmd, Some(a)) = (port, ardop[m].as_mut()) {
+                            for (p, b) in a.opened().to_modem {
+                                traffic.bytes(p, "mux>modem", tag(m), &b);
+                                let _ = writer.send(b);
+                            }
+                        }
                         modems[m].insert(port, (gen, writer));
                         note(&hub, &name, Level::Info, format!("{port}: connected to the {}modem at {addr}", label(m)));
                         traffic.modem_note(tag(m), &format!("modem {port} connected to {addr}"));
@@ -362,15 +447,34 @@ async fn actor(
                     Ev::Modem { m, port, gen, bytes, at } => {
                         if !is_current(&modems[m], port, gen) { continue; }
                         traffic.bytes(port, "modem>mux", tag(m), &bytes);
-                        match port {
-                            Port::Cmd => core.modem_cmd(m, at, &bytes),
-                            Port::Data => core.modem_data(m, at, &bytes),
-                            Port::Kiss => core.modem_kiss(m, at, &bytes),
+                        match ardop[m].as_mut() {
+                            Some(a) => {
+                                let t = a.from_modem(port, &bytes, at);
+                                let mut outs = Vec::new();
+                                ardop_notes(&hub, &name, &traffic, tag(m), &t.notes);
+                                ardop_send(&traffic, tag(m), &modems[m], t.to_modem);
+                                for (p, b) in t.to_core {
+                                    outs.extend(to_core(&mut core, &traffic, tag(m), m, p, at, &b));
+                                }
+                                outs
+                            }
+                            None => match port {
+                                Port::Cmd => core.modem_cmd(m, at, &bytes),
+                                Port::Data => core.modem_data(m, at, &bytes),
+                                Port::Kiss => core.modem_kiss(m, at, &bytes),
+                            },
                         }
+                    }
+                    Ev::ProgramVersion { m, version } => {
+                        core.set_program_version(m, version);
+                        Vec::new()
                     }
                     Ev::ModemClosed { m, port, gen, why } => {
                         if !is_current(&modems[m], port, gen) { continue; }
                         modems[m].remove(&port);
+                        if let Some(a) = ardop[m].as_mut() {
+                            a.closed(port);
+                        }
                         traffic.modem_note(tag(m), &format!("modem {port} closed: {why}"));
                         let mut outs = if port == Port::Cmd { core.modem_cmd_closed(m, Instant::now()) } else { Vec::new() };
                         // F15: with one modem, VarAC's connection on this port goes too (reset, so
@@ -401,12 +505,12 @@ async fn actor(
                 }
             }
             Some(c) = ctrl_rx.recv() => match c {
-                Control::ForceDisconnect => {
-                    traffic.note("operator: force disconnect");
+                Control::ForceDisconnect { by } => {
+                    traffic.note(&format!("{by}: force disconnect"));
                     core.force_disconnect(Instant::now())
                 }
-                Control::SetTxModem(modem) => {
-                    traffic.note(&format!("operator: TX modem {modem}"));
+                Control::SetTxModem { modem, by } => {
+                    traffic.note(&format!("{by}: TX modem {modem}"));
                     match core.set_tx_modem(Instant::now(), &modem) {
                         Ok(outs) => outs,
                         Err(e) => {
@@ -416,12 +520,28 @@ async fn actor(
                     }
                 }
             },
+            _ = alive.tick(), if has_ardop => {
+                let mut outs = Vec::new();
+                for (m, a) in ardop.iter_mut().enumerate() {
+                    let Some(a) = a.as_mut().filter(|_| modems[m].contains_key(&Port::Cmd)) else { continue };
+                    let t = a.ask_alive();
+                    ardop_notes(&hub, &name, &traffic, tag(m), &t.notes);
+                    ardop_send(&traffic, tag(m), &modems[m], t.to_modem);
+                    for (p, b) in t.to_core {
+                        outs.extend(to_core(&mut core, &traffic, tag(m), m, p, Instant::now(), &b));
+                    }
+                }
+                outs
+            }
             _ = tokio::time::sleep_until(wake) => core.tick(Instant::now()),
         };
         let mut changed_state = false;
         let mut counted: Vec<Event> = Vec::new();
 
-        for o in outs {
+        // A queue: an ARDOP modem's replies, made by its translator, go back into Core and
+        // can add more.
+        let mut queue: std::collections::VecDeque<Out> = outs.into();
+        while let Some(o) = queue.pop_front() {
             match o {
                 Out::ToApp(port, b) => {
                     traffic.bytes(port, "mux>app", None, &b);
@@ -433,12 +553,30 @@ async fn actor(
                     }
                 }
                 Out::ToModem(m, port, b) => {
-                    traffic.bytes(port, "mux>modem", tag(m), &b);
-                    match modems[m].get(&port) {
-                        Some((_, w)) => {
-                            let _ = w.send(b);
+                    let wire = match ardop[m].as_mut() {
+                        Some(a) => {
+                            traffic.bytes(port, "core>ardop", tag(m), &b);
+                            let t = a.from_core(port, &b);
+                            ardop_notes(&hub, &name, &traffic, tag(m), &t.notes);
+                            for (p, r) in t.to_core {
+                                queue.extend(to_core(&mut core, &traffic, tag(m), m, p, Instant::now(), &r));
+                            }
+                            t.to_modem
                         }
-                        None => debug!(inst = %name, "{port}: {}modem not connected; {} bytes not sent", label(m), b.len()),
+                        None => vec![(port, b)],
+                    };
+                    for (port, b) in wire {
+                        match modems[m].get(&port) {
+                            Some((_, w)) => {
+                                traffic.bytes(port, "mux>modem", tag(m), &b);
+                                let _ = w.send(b);
+                            }
+                            // Its own direction, so the log doesn't show it as sent.
+                            None => {
+                                traffic.bytes(port, "mux>modem (not connected, not sent)", tag(m), &b);
+                                debug!(inst = %name, "{port}: {}modem not connected; {} bytes not sent", label(m), b.len());
+                            }
+                        }
                     }
                 }
                 Out::Event(e) => {

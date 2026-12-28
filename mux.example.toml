@@ -24,6 +24,33 @@ level = "info"        # or "debug" to see every keepalive removed and BITRATE re
 [web]
 enabled = true
 listen = "127.0.0.1:8088"   # status page: http://127.0.0.1:8088
+# Keep listen on 127.0.0.1: phones and tablets use the two switches below. A network address here
+# ("192.168.1.5:8088" or "0.0.0.0:8088") is also opened, always; 127.0.0.1 keeps working on this PC.
+# A device that isn't paired gets only the pairing page. Never tunnel or forward the local port
+# (SSH, reverse proxy, router): visitors would seem to be at this PC, which may change everything.
+# allowed_hosts = ["shack-pc"]   # other names the pages may be opened by, besides the address
+
+# Phones and tablets paired on the Phones/Tablets page may connect over these networks (also on
+# the configuration page). The address opens once a device is paired or you press Show QR code:
+# local_network = true     # the home network
+# tailscale = false        # Tailscale
+
+# Look for a new version of the mux at start and once a day (it only tells you).
+# [updates]
+# check = true
+
+# What the client (VarAC) is told when it asks a modem for its version. Genuine VARA always gives
+# its own answer. Without this table, version_to_app (F22, below) decides.
+#   answer = "modem"            each modem's own answer. With Data2G and Aether, VarAC then logs
+#     "Failed to read VARA version" at every start, and carries on working.
+#   answer = "vara-compatible"  VERSION VARA HF v4.9.3 compatible (Mercury 1.9.24), for example. Then
+#     vara_hf is required for HF modems (4.9.3, 4.9.2, 4.9.1 or 4.8.9) and vara_fm for FM modems
+#     (4.4.3, 4.4.2, 4.4.1, 4.4.0 or 4.3.9). Mercury, Data2G and ARDOP count as HF; a generic-vara
+#     or auto modem must say: band = "hf" or band = "fm" in its [[station.modem]].
+# [version]
+# answer = "vara-compatible"
+# vara_hf = "4.9.3"
+# vara_fm = "4.4.3"
 
 # Fix-ups, IDs as in docs/01-mercury-varac-fixups.md. These are the defaults.
 [fixups]
@@ -56,8 +83,13 @@ listen_off_when_app_gone = true         # F18: send LISTEN OFF when VarAC discon
 abort_as_disconnect_secs = 15.0         # F19: on Data2G send VarAC's ABORT as DISCONNECT (its ABORT tells nobody); real ABORT after this; 0 = off
 dead_link_secs = 60.0                   # F20: on Data2G, nothing heard from the other station this long = dead link: DISCONNECT, then ABORT; 0 = off
 data2g_bitrate = true                   # F21: Data2G's MODE lines -> VARA-style BITRATE (n) r bps TX/RX
-version_to_app = "VERSION VARA HF v4.9.3"  # F22: what VarAC is told when Data2G or Mercury answers VERSION (VarAC reads only VARA's wording); "" = off
+version_to_app = "VERSION VARA HF v4.9.3"  # F22: what VarAC is told when Data2G or Mercury answers VERSION (VarAC reads only VARA's wording); "" = off. Not used with [version] answer
 data2g_snr = true                       # F23: Data2G's SNR (its REF lines, after HAND CANCEL) -> VARA-style SN lines for VarAC's reports
+# F24: the mode Data2G sends broadcasts in. n10-qpsk-r1/5 is 500 Hz wide (about 14 s for 150 chars);
+# Data2G's own default, qpsk-r1/5, is 1200 Hz wide whatever VarAC's bandwidth. A mode over 500 Hz
+# is refused by a Data2G started with --kiss-bw 500 (args, below). "" = leave Data2G's mode alone.
+data2g_broadcast_mode = "n10-qpsk-r1/5"
+hold_full_buffer = true                 # F25: keep a BUFFER larger than the text from VarAC (it logs an overflow each second)
 
 [[station]]
 name = "N0CALL"             # your callsign: the label for the logs and status page
@@ -66,6 +98,13 @@ listen_cmd_port = 8300      # VarAC: VARA command port (data 8301)
 listen_kiss_port = 8100     # VarAC: VARA KISS port
 tx_modem = "VARA"           # calls, CQs, beacons and broadcasts go out on this one
 relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the modems listen again
+
+  # The radio's frequency on the status page, read from FLRIG or Hamlib's rigctld (never set):
+  # [station.rig]
+  # type = "flrig"          # flrig, hamlib or none
+  # host = "127.0.0.1"
+  # port = 12345            # FLRIG 12345, rigctld 4532
+  # poll_secs = 2.0
 
   [[station.modem]]
   name = "VARA"
@@ -90,9 +129,10 @@ relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the mo
   enabled = false
   cmd_port = 18500
   kiss_port = 18102
-  # Start it with Start-Data2G.bat, or let the mux start it.
+  # Let the mux start it (start_with_mux, or Start on the status page).
   # program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf"'
+  # --kiss-bw 500: Data2G refuses broadcast modes wider than 500 Hz (F24).
+  # args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --kiss-bw 500'
   # start_with_mux = true
   # Take input_device and output_device out of the --config file before each start, so Data2G
   # starts with no sound devices and you pick them in its window. Only if Data2G hangs at
@@ -101,3 +141,6 @@ relisten_guard_secs = 3.0   # after a session or our CQ/broadcast, before the mo
   # The modem's own settings file, for the configuration page's "Set its ports" button, when it
   # isn't the catalog's usual one: Aether's second radio (Aether 0.3.0 and later), for example.
   # settings_file = '%APPDATA%\aether-hf\radios\2\station.toml'
+  # ARDOP only: call with ARDOP_Win's Burst call. Quicker, but only a station whose ARDOP has
+  # Burst Mode can answer. Default false: an ordinary call, which any ARDOP answers.
+  # burst_call = true

@@ -2,6 +2,9 @@
 //! presents them to VarAC as one VARA. Design: docs/01-mercury-varac-fixups.md (Mercury's
 //! fix-ups) and docs/05-multi-modem-plan.md (several modems per station).
 
+mod ardop;
+mod ardop_fec;
+mod ardop_speed;
 mod bandplan;
 mod bitrate;
 mod catalog;
@@ -14,13 +17,19 @@ mod framing;
 mod hub;
 mod launcher;
 mod modes;
+mod networks;
+mod pairing;
 mod proxy;
 mod replay;
+mod rig;
 mod saved;
 mod settings;
 mod traffic;
+mod update;
 mod web;
+mod webguard;
 mod wizard;
+mod xmlrpc;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -37,9 +46,10 @@ use crate::traffic::Traffic;
 #[derive(Parser)]
 #[command(version, about = "VarAC <-> Mercury HF modem multiplexer")]
 struct Args {
-    /// Configuration file.
-    #[arg(short, long, default_value = "mux.toml")]
-    config: PathBuf,
+    /// Configuration file. Without it: the file named by the MUX_CONFIG environment variable,
+    /// else mux.toml next to modem-mux.exe if it is there, else %APPDATA%\modem-mux\mux.toml.
+    #[arg(short, long)]
+    config: Option<PathBuf>,
     /// Check the configuration, print the port plan and exit.
     #[arg(long)]
     check: bool,
@@ -55,9 +65,26 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    let exe = std::env::current_exe().ok();
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let (config_file, source) = config::choose_config_path(
+        args.config.as_deref(),
+        std::env::var_os(config::CONFIG_ENV).as_deref(),
+        exe.as_deref(),
+        appdata.as_deref(),
+    );
     // No configuration file yet: run only the pages and open the setup wizard.
-    let setup = !args.config.exists() && args.replay.is_empty() && !args.check;
-    let cfg = if setup { Config::setup() } else { Config::load(&args.config)? };
+    let setup = !config_file.exists() && args.replay.is_empty() && !args.check;
+    // The profile folder is made now, so the wizard can save in it.
+    let mut folder_error = None;
+    if setup && source == config::ConfigSource::Profile {
+        if let Some(dir) = config_file.parent() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                folder_error = Some(format!("cannot make {} ({e}): give the wizard a file in another folder", dir.display()));
+            }
+        }
+    }
+    let cfg = if setup { Config::setup() } else { Config::load(&config_file)? };
     if !args.replay.is_empty() {
         let stations = cfg.all_stations();
         for p in &args.replay {
@@ -76,7 +103,11 @@ async fn main() -> Result<()> {
     let (restart_tx, mut restart_rx) = tokio::sync::mpsc::unbounded_channel::<web::MuxRequest>();
     let mut cfg = cfg;
     let mut restarted = false;
-    let mut config_path = args.config.clone();
+    let mut config_path = config_file;
+    info!("configuration file {} ({})", config_path.display(), source.describe());
+    if let Some(e) = folder_error {
+        error!("{e}");
+    }
     if setup {
         info!("no configuration file {}: starting the setup wizard", config_path.display());
     }
@@ -170,6 +201,8 @@ async fn run(
     let launcher = Arc::new(launcher::Launcher::new(&stations, hub.clone()));
     launcher.start_all().await;
     launcher.read_versions();
+    // ARDOP with "Start with the mux" is started again when it exits; stops with this run.
+    let keeper = launcher.keep();
     // Each instance (and the web UI) is its own task. One failing, for example because its
     // port is in use, is reported and the others keep running. The run ends on Ctrl-C, a
     // restart, or when no instance is left.
@@ -179,7 +212,7 @@ async fn run(
     let mut web_ctx: Option<Arc<web::Ctx>> = None;
     let mut web_task: Option<tokio::task::AbortHandle> = None;
     if cfg.web.theme() != cfg.web.theme {
-        tracing::warn!("[web] theme = {:?} is not a colour scheme the pages have; using \"system\" (pick one on the configuration page)", cfg.web.theme);
+        tracing::warn!("[web] theme = {:?} is not a colour scheme the pages have; using \"system\" (pick one in the menu bar on this PC)", cfg.web.theme);
     }
     if cfg.web.enabled {
         let running = stations
@@ -193,6 +226,8 @@ async fn run(
                 })
             })
             .collect();
+        // Not before the setup wizard: the user hasn't seen the switch yet.
+        let updates = Arc::new(update::Updates::new(cfg.updates.check && !setup));
         let ctx = Arc::new(web::Ctx {
             hub: hub.clone(),
             config: config_path.to_path_buf(),
@@ -200,17 +235,26 @@ async fn run(
             launcher: launcher.clone(),
             requests: restart_tx,
             listen: std::sync::Mutex::new(cfg.web.listen.clone()),
+            networks: Arc::new(networks::Networks::new(&cfg.web)),
+            phones: Arc::new(pairing::Phones::load(pairing::Phones::path_for(config_path))),
             setup,
             theme: std::sync::Mutex::new(cfg.web.theme().to_string()),
+            updates: updates.clone(),
+            allowed_hosts: cfg.web.allowed_hosts.clone(),
+            private: web::private_paths(config_path, &stations),
         });
         web_ctx = Some(ctx.clone());
         let listen = cfg.web.listen.clone();
         let h = tasks.spawn(async move { web::serve(listen, ctx, restarted).await });
         names.insert(h.id(), ("web UI".to_string(), false));
         web_task = Some(h);
+        let h = tasks.spawn(async move {
+            updates.run().await;
+            Ok(())
+        });
+        names.insert(h.id(), ("update check".to_string(), false));
         if setup && !restarted {
-            let host = cfg.web.listen.replace("0.0.0.0:", "127.0.0.1:");
-            let url = format!("http://{host}/wizard");
+            let url = format!("http://{}/wizard", web::local_address(&cfg.web.listen));
             info!("setup wizard: {url}");
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -219,9 +263,10 @@ async fn run(
         }
     }
     let mut running = 0usize;
+    let log_dir = cfg.log_dir(config_path);
     for inst in stations {
         let traffic = match cfg.log.traffic {
-            true => match Traffic::open(&cfg.log.dir, &inst.name).await {
+            true => match Traffic::open(&log_dir, &inst.name).await {
                 Ok((t, path)) => {
                     info!("{}: traffic log {}", inst.name, path.display());
                     t
@@ -233,6 +278,14 @@ async fn run(
             },
             false => Traffic::disabled(&inst.name),
         };
+        if let Some(rig) = inst.rig.clone() {
+            let (name, hub) = (inst.name.clone(), hub.clone());
+            let h = tasks.spawn(async move {
+                rig::run(name, rig, hub).await;
+                Ok(())
+            });
+            names.insert(h.id(), (format!("{}: radio", inst.name), false));
+        }
         let name = inst.name.clone();
         let (hub, tx_memory) = (hub.clone(), tx_memory.clone());
         let h = tasks.spawn(async move { proxy::run_station(inst, traffic, hub, tx_memory, restarted).await });
@@ -256,6 +309,9 @@ async fn run(
                     // Let the web UI's answer go out, then stop everything of this run.
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                     info!("restart requested from the configuration page");
+                    if let Some(ctx) = &web_ctx {
+                        ctx.end();
+                    }
                     tasks.abort_all();
                     while tasks.join_next().await.is_some() {}
                     return Ok(Outcome::Restart(other));
@@ -263,6 +319,7 @@ async fn run(
                 web::MuxRequest::Shutdown { close_modems } => {
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                     if close_modems {
+                        keeper.stop(); // or it would start ARDOP again
                         for line in launcher.close_all(std::time::Duration::from_secs(15)).await {
                             info!("shutdown: {line}");
                             hub.push("mux", hub::Level::Info, line);
@@ -275,11 +332,11 @@ async fn run(
                     while tasks.join_next().await.is_some() {}
                     return Ok(Outcome::Quit);
                 }
-                web::MuxRequest::MoveWeb { listener, listen } => {
+                web::MuxRequest::MoveWeb(bound) => {
                     // The new port is already open: serve on it, then close the old one once
                     // the page has had its answer. Nothing else changes.
                     let Some(ctx) = web_ctx.clone() else { continue };
-                    let h = tasks.spawn(web::serve_on(listener, listen.clone(), ctx));
+                    let h = tasks.spawn(web::serve_on(bound, ctx));
                     names.insert(h.id(), ("web UI".to_string(), false));
                     if let Some(old) = web_task.replace(h) {
                         names.remove(&old.id());
@@ -288,7 +345,6 @@ async fn run(
                             old.abort();
                         });
                     }
-                    info!("status page now at http://{listen}/");
                 }
             },
             Some(res) = tasks.join_next_with_id() => {

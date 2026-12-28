@@ -71,7 +71,7 @@ start_with_mux = false
   cmd_port = 18500
   kiss_port = 18102
   program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf"'
+  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N0CALL-modem-mux.conf" --kiss-bw 500'
   start_with_mux = false
 
 [[station]]
@@ -96,5 +96,5 @@ start_with_mux = false
   cmd_port = 18600
   kiss_port = 18103
   program = 'C:\Program Files\Data2G\data2g-gui.exe'
-  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N1CALL-modem-mux.conf"'
+  args = '--config "C:\Users\<you>\AppData\Local\Data2G\data2g-N1CALL-modem-mux.conf" --kiss-bw 500'
   start_with_mux = false

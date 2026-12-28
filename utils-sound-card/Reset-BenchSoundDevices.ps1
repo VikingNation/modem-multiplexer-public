@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Blanks the saved sound devices in the bench modems' settings files (Aether, Data2G, Mercury).
+    Blanks the saved sound devices in the bench modems' settings files (Aether, Data2G, Mercury, VARA).
 
 .DESCRIPTION
     A modem that starts with a VB-Audio (Voicemeeter) device saved can hang Windows Audio while
@@ -16,33 +16,36 @@
       Mercury  C:\Program Files\MercuryHF*\mercury.ini     (needs Administrator)
                [main] input_device, output_device,
                       input_device_name, output_device_name -> ""
+      VARA     C:\VARA-4.9.3-20261130\VARA.ini
+               [Soundcard] Input Device Name, Output Device Name -> (empty)
 
     Nothing else in the files changes (ports, callsigns, PTT...). Each changed file gets a dated
     backup (<file>.<yyyyMMdd-HHmmss>.bak) next to it. Line endings are kept; files are written
-    as UTF-8 without a BOM.
+    as UTF-8 without a BOM, except VARA.ini, whose other bytes are kept as they are.
 
     Close the modems first: they save their settings on exit and would put the devices back.
-    VARA: use .\Reset-VaraAudio.ps1.
+    Other VARA and VARA FM folders: use .\Reset-VaraAudio.ps1.
 
 .PARAMETER Modem
-    Which modems to reset. Default: Aether, Data2G, Mercury.
+    Which modems to reset. Default: Aether, Data2G, Mercury, Vara.
 
 .PARAMETER NoBackup
     Skip the .bak copies.
 
 .EXAMPLE
     .\Reset-BenchSoundDevices.ps1 -WhatIf          # show what would change
-    .\Reset-BenchSoundDevices.ps1                  # all three (Mercury needs Administrator)
+    .\Reset-BenchSoundDevices.ps1                  # all four (Mercury needs Administrator)
     .\Reset-BenchSoundDevices.ps1 -Modem Aether    # only Aether's radios
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
-    [ValidateSet('Aether', 'Data2G', 'Mercury')]
-    [string[]] $Modem = @('Aether', 'Data2G', 'Mercury'),
+    [ValidateSet('Aether', 'Data2G', 'Mercury', 'Vara')]
+    [string[]] $Modem = @('Aether', 'Data2G', 'Mercury', 'Vara'),
     [switch] $NoBackup
 )
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$latin1 = [System.Text.Encoding]::GetEncoding(28591)   # keeps every byte of VARA.ini unchanged
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $script:changed = 0
 $script:failed = 0
@@ -51,7 +54,8 @@ $script:failed = 0
 #   $Section: only keys under this [section] ('' = any section)
 #   $Format:  'quoted' writes key = ""   'bare' writes key=
 function Reset-File {
-    param([string] $File, [string] $Section, [string[]] $Keys, [string] $Format)
+    param([string] $File, [string] $Section, [string[]] $Keys, [string] $Format,
+          [System.Text.Encoding] $Encoding = $utf8NoBom)
 
     Write-Host "`n=== $File" -ForegroundColor Cyan
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) {
@@ -59,7 +63,7 @@ function Reset-File {
         return
     }
     try {
-        $text = [System.IO.File]::ReadAllText($File)
+        $text = [System.IO.File]::ReadAllText($File, $Encoding)
         $nl = if ($text -match "`r`n") { "`r`n" } else { "`n" }
         $lines = $text -split "`r?`n"
         $current = ''
@@ -67,7 +71,7 @@ function Reset-File {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^\s*\[([^\]]+)\]\s*$') { $current = $Matches[1].Trim(); continue }
             if ($Section -and $current -ne $Section) { continue }
-            if ($lines[$i] -match '^(\s*)([A-Za-z0-9_]+)(\s*)=\s*(.*?)\s*$') {
+            if ($lines[$i] -match '^(\s*)([A-Za-z0-9_][A-Za-z0-9_ ]*?)(\s*)=\s*(.*?)\s*$') {
                 $indent, $key, $val = $Matches[1], $Matches[2], $Matches[4]
                 if ($Keys -notcontains $key) { continue }
                 $blank = if ($Format -eq 'quoted') { '""' } else { '' }
@@ -83,7 +87,7 @@ function Reset-File {
                 Copy-Item -LiteralPath $File -Destination "$File.$stamp.bak" -ErrorAction Stop
                 Write-Host "  backup: $File.$stamp.bak"
             }
-            [System.IO.File]::WriteAllText($File, ($lines -join $nl), $utf8NoBom)
+            [System.IO.File]::WriteAllText($File, ($lines -join $nl), $Encoding)
             Write-Host "  cleared $n setting(s)" -ForegroundColor Green
             $script:changed++
         }
@@ -99,7 +103,7 @@ function Reset-File {
 }
 
 # Warn about running modems (they rewrite their settings on exit). Not stopped here.
-$patterns = @{ Aether = '^aether'; Data2G = '^data2g'; Mercury = '^mercury' }
+$patterns = @{ Aether = '^aether'; Data2G = '^data2g'; Mercury = '^mercury'; Vara = '^vara(?!c)' }
 foreach ($m in $Modem) {
     $p = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $patterns[$m] }
     if ($p) {
@@ -133,6 +137,11 @@ if ($Modem -contains 'Mercury') {
         Reset-File -File (Join-Path $d.FullName 'mercury.ini') -Section 'main' -Format 'quoted' `
             -Keys @('input_device', 'output_device', 'input_device_name', 'output_device_name')
     }
+}
+
+if ($Modem -contains 'Vara') {
+    Reset-File -File 'C:\VARA-4.9.3-20261130\VARA.ini' -Section 'Soundcard' -Format 'bare' -Encoding $latin1 `
+        -Keys @('Input Device Name', 'Output Device Name')
 }
 
 Write-Host "`nDone: $script:changed file(s) changed, $script:failed failed." -ForegroundColor Cyan

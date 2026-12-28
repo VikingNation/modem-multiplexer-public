@@ -1,0 +1,167 @@
+/* The style all pages share: colours, header and navigation, buttons, fields, messages. Phone
+   first; a page's own <style> adds only what that page needs. */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f6; --surface: #ffffff; --surface-2: #eef0f2; --border: #d5d9de;
+  --text: #1a1d21; --text-2: #4c535b; --text-3: #636b74;
+  --ok: #11693f; --ok-bg: #dff3e8; --warn: #a83a0b; --warn-bg: #fdebe2;
+  --busy: #8a4e00; --busy-bg: #fdf0dc;
+  --accent: #1f57b8; --accent-bg: #e3ecfb; --on-accent: #ffffff;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="night"]) {
+    --bg: #121416; --surface: #1b1e21; --surface-2: #272b2f; --border: #3a4046;
+    --text: #eceef0; --text-2: #b9bfc6; --text-3: #9aa2ab;
+    --ok: #5fd097; --ok-bg: #15321f; --warn: #f5976b; --warn-bg: #3b1f13;
+    --busy: #f0ab4a; --busy-bg: #38290f;
+    --accent: #82adf5; --accent-bg: #1b2a45; --on-accent: #0c1626;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121416; --surface: #1b1e21; --surface-2: #272b2f; --border: #3a4046;
+  --text: #eceef0; --text-2: #b9bfc6; --text-3: #9aa2ab;
+  --ok: #5fd097; --ok-bg: #15321f; --warn: #f5976b; --warn-bg: #3b1f13;
+  --busy: #f0ab4a; --busy-bg: #38290f;
+  --accent: #82adf5; --accent-bg: #1b2a45; --on-accent: #0c1626;
+}
+:root[data-theme="light"] { color-scheme: light; }
+/* Night: no white anywhere (it would spoil night vision). */
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0b0000; --surface: #140202; --surface-2: #220505; --border: #4d1010;
+  --text: #ff6b5b; --text-2: #e6574a; --text-3: #d04a3e;
+  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff5a4a; --warn-bg: #3d0606;
+  --busy: #ff8f6b; --busy-bg: #2b0a05;
+  --accent: #ff5a4a; --accent-bg: #2a0606; --on-accent: #140202;
+}
+
+* { box-sizing: border-box; }
+/* `hidden` must win over the display a class sets. */
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+h2 { margin: 0 0 8px; font-size: 17px; font-weight: 650; }
+.spacer { flex: 1; }
+.mono { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+
+/* Header: the page's name, then the navigation, the same on every page. */
+header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 12px 0; }
+header .top { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-height: 32px; padding: 0 4px; }
+header h1 { font-size: 18px; margin: 0; font-weight: 650; }
+.ver { font-weight: 400; color: var(--text-3); white-space: nowrap; }
+header .meta { color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
+.bar { display: flex; align-items: flex-end; margin-top: 4px; }
+nav { flex: 1; display: flex; flex-wrap: wrap; }
+nav a {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 9px;
+  color: var(--text-2); text-decoration: none; font-weight: 600; font-size: 14px; border-bottom: 3px solid transparent;
+}
+nav a:hover { color: var(--text); background: var(--surface-2); }
+nav a[aria-current] { color: var(--accent); border-bottom-color: var(--accent); }
+/* Support App: a heart before the words. */
+nav a.donate { gap: 6px; white-space: nowrap; }
+nav a.donate .heart { color: var(--accent); }
+.heart { width: 1.1em; height: 1.1em; flex: none; fill: currentColor; }
+/* The colour scheme, at the right end. In a narrow window only its sign shows, with the list on top
+   of it, unseen. */
+.theme { position: relative; flex: none; margin-left: auto; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 9px; color: var(--text-2); }
+.theme:hover { color: var(--text); background: var(--surface-2); }
+.theme svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
+.theme select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.theme:has(select:focus-visible) { outline: 3px solid var(--accent); outline-offset: -3px; }
+.theme-note { margin: 0; padding: 6px 4px 8px; font-size: 13px; color: var(--warn); }
+.theme-note:empty { display: none; }
+/* On another device (the mux marks the page), what works only on its own PC isn't shown. */
+:root[data-remote] .pc-only { display: none; }
+
+main { max-width: 1100px; margin: 0 auto; padding: 12px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+
+button, .button {
+  font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 6px 16px; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+}
+.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+button:hover:not(:disabled), .button:hover { border-color: var(--text-3); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--warn); }
+button.danger:hover:not(:disabled) { border-color: var(--warn); }
+button.go-danger { background: var(--warn); border-color: var(--warn); color: var(--surface); }
+:is(a, button, select, input, textarea, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+
+/* 16px: a phone zooms the page into a field with smaller text. */
+input[type=text], input[type=number], select, textarea {
+  font: inherit; font-size: 16px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface); color: var(--text); min-width: 0; max-width: 100%;
+}
+input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+
+.banner { padding: 12px 14px; border-radius: 10px; margin-bottom: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.banner.ok { background: var(--ok-bg); color: var(--ok); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.info { background: var(--accent-bg); color: var(--accent); }
+.hint { color: var(--text-3); font-size: 13px; }
+
+/* Parts that open and close. */
+summary { cursor: pointer; }
+summary h2 { margin: 0; }
+summary:has(h2) { display: flex; align-items: center; gap: 8px; min-height: 32px; list-style: none; }
+summary:has(h2)::-webkit-details-marker, .as-button > summary::-webkit-details-marker { display: none; }
+summary:has(h2)::before { content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 0 2px; border: solid var(--text-2); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+details[open] > summary:has(h2)::before { transform: rotate(45deg); }
+details[open] > summary:has(h2) { margin-bottom: 8px; }
+.as-button > summary { list-style: none; }
+.as-button[open] > summary { margin-bottom: 14px; }
+.as-button:not([open]) .when-open, .as-button[open] .when-shut { display: none; }
+
+/* The frequency plan (plan.html), on the About and Band plan pages. */
+.plan .chart { display: block; width: 100%; height: auto; background: #ffffff; border-radius: 8px; border: 1px solid var(--border); margin: 6px 0; }
+.plan h3 { margin: 16px 0 6px; font-size: 14px; }
+.plan table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.plan :is(th, td) { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.plan th { color: var(--text-2); font-weight: 600; background: var(--surface-2); }
+.plan .num { text-align: right; font-variant-numeric: tabular-nums; }
+.plan td.num { font-family: var(--mono); }
+.plan .get { margin-top: 12px; }
+@media (max-width: 460px) { .plan :is(th, td) { padding: 8px 5px; } .plan table { font-size: 13px; } }
+
+/* What this device may do. */
+.who { font-size: 13px; font-weight: 650; padding: 2px 10px; border-radius: 99px; background: var(--ok-bg); color: var(--ok); white-space: nowrap; }
+:root[data-view-only] .who { background: var(--surface-2); color: var(--text-2); }
+
+/* Questions before something is interrupted (askUser in shared.js). */
+dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 14px; padding: 20px; background: var(--surface); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .55); }
+dialog p { margin: 0 0 12px; color: var(--text-2); }
+dialog label { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; }
+dialog .btns button { flex: 1; }
+
+/* The program's name, author and version, at the end of every page. */
+.project { border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3); font-size: 12px; text-align: center; padding: 10px 16px; line-height: 1.8; }
+.project a { text-decoration: none; }
+.project a:hover { text-decoration: underline; }
+.project .dot { margin: 0 6px; }
+
+@media (max-width: 400px) { header .top { column-gap: 8px; } header h1 { font-size: 16px; } nav a { padding: 0 5px; font-size: 13px; } nav a.donate { gap: 4px; } }
+@media (min-width: 701px) {
+  body { font-size: 14px; }
+  header { padding: 10px 20px 0; position: sticky; top: 0; z-index: 3; }
+  nav a { flex: none; padding: 0 14px; min-height: 40px; }
+  .theme { width: auto; height: 40px; gap: 6px; padding-left: 8px; }
+  .theme:hover { background: none; }
+  .theme select { position: static; width: auto; height: auto; min-height: 32px; padding: 2px 6px; font-size: 13px; opacity: 1; }
+  .theme:has(select:focus-visible) { outline: none; }
+  main { padding: 20px; }
+  section { padding: 18px 20px; margin-bottom: 18px; }
+  .bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
+}
+@media (min-width: 701px) and (pointer: fine) {
+  button, .button { min-height: 34px; font-size: 13px; padding: 4px 14px; }
+  input[type=text], input[type=number], select, textarea { min-height: 34px; font-size: 13px; padding: 4px 8px; }
+  input[type=checkbox] { width: 16px; height: 16px; }
+}

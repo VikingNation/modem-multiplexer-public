@@ -15,7 +15,7 @@ pub fn file_name(which: &str) -> Option<&'static str> {
     FILES.iter().find(|f| f.0 == which).map(|f| f.1)
 }
 
-/// The notices are about 180 KB (87 libraries' licences); anything far bigger is the wrong file.
+/// The notices are about 500 KB (223 libraries' licences); anything far bigger is the wrong file.
 pub const MAX_BYTES: u64 = 1024 * 1024;
 
 /// Where to look, in order: next to the program (a release zip), the folders above it (the

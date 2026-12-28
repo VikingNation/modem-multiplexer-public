@@ -37,6 +37,7 @@ table { border-collapse: collapse; margin: 6pt 0; width: 100%; break-inside: aut
 th, td { border: 1px solid #ccc; padding: 3pt 6pt; text-align: left; vertical-align: top; font-size: 9.5pt; }
 th { background: #f1f0ec; }
 tr { break-inside: avoid; }
+img { display: block; max-width: 100%; max-height: 150mm; margin: 8pt auto; border: 1px solid #ccc; border-radius: 4pt; break-inside: avoid; }
 hr { border: 0; border-top: 1px solid #ccc; margin: 14pt 0; }
 blockquote { margin: 6pt 0; padding: 2pt 10pt; border-left: 3px solid #b4410f; color: #444; }
 .foot { margin-top: 24pt; font-size: 8.5pt; color: #777; }
@@ -75,7 +76,13 @@ def main():
             return m.group(0)
         return f"[{m.group(1)}]({REPO}docs/{target})"
 
-    md = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", relink, md)
+    # Pictures come from the docs folder.
+    docs = "file:///" + os.path.dirname(SRC).replace("\\", "/").replace(" ", "%20") + "/"
+    for name in re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", md):
+        if not os.path.isfile(os.path.join(os.path.dirname(SRC), name)):
+            fail(f"the guide's picture {name} is missing")
+    md = re.sub(r"(!\[[^\]]*\]\()([^)\s]+)\)", lambda m: f"{m.group(1)}{docs}{m.group(2)})", md)
+    md = re.sub(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", relink, md)
     body = markdown.markdown(
         md,
         extensions=["tables", "fenced_code", "toc", "sane_lists"],

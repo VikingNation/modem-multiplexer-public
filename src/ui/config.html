@@ -3,62 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration · Modem Multiplexer</title>
+<title>Configuration · Modem Multiplexer ({{VERSION}})</title>
+<link rel="stylesheet" href="/mux.css">
 <style>
-:root {
-  color-scheme: light dark;
-  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f0f0ed; --border: #e2e2dd;
-  --text: #1d1d1b; --text-2: #5c5c57; --text-3: #8a8a84;
-  --ok: #16794a; --ok-bg: #e1f4ea; --warn: #b4410f; --warn-bg: #fdebe2;
-  --accent: #2a62c4; --accent-bg: #e3ecfb;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]):not([data-theme="night"]) {
-    --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
-    --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
-    --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
-    --accent: #7aa5f0; --accent-bg: #1b2a45;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #141413; --surface: #1d1d1b; --surface-2: #262624; --border: #33332f;
-  --text: #ececea; --text-2: #b0b0aa; --text-3: #7d7d77;
-  --ok: #5cc48d; --ok-bg: #173325; --warn: #f08a5d; --warn-bg: #3a2016;
-  --accent: #7aa5f0; --accent-bg: #1b2a45;
-}
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="night"] {
-  color-scheme: dark;
-  --bg: #0b0000; --surface: #140202; --surface-2: #1d0404; --border: #3b0a0a;
-  --text: #ff6b5b; --text-2: #d9473a; --text-3: #a3342b;
-  --ok: #ff8f6b; --ok-bg: #2b0a05; --warn: #ff2a1a; --warn-bg: #3d0606;
-  --accent: #ff5a4a; --accent-bg: #2a0606;
-}
-:root[data-theme="night"] button.primary, :root[data-theme="night"] .steps span.on { color: #140202; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
-header { display: flex; align-items: baseline; gap: 14px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 17px; margin: 0; font-weight: 600; }
-header a { color: var(--accent); text-decoration: none; }
-header .meta { color: var(--text-3); font-family: var(--mono); font-size: 12px; }
-.spacer { flex: 1; }
-/* Project information, below everything else. */
-.project {
-  border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3);
-  font-size: 12px; text-align: center; padding: 10px 20px; line-height: 1.7;
-}
-.project a { color: var(--accent); text-decoration: none; }
-.project a:hover { text-decoration: underline; }
-.project .dot { margin: 0 6px; }
-main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
-.banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; white-space: pre-wrap; }
-.banner.ok { background: var(--ok-bg); color: var(--ok); }
-.banner.warn { background: var(--warn-bg); color: var(--warn); }
-.banner.info { background: var(--accent-bg); color: var(--accent); }
-/* `hidden` must win over the display set by a class (e.g. .toolbar's flex). */
-[hidden] { display: none !important; }
 .station { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 20px; }
 .station-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
 .station-head h2 { margin: 0; font-size: 16px; }
@@ -75,11 +22,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; }
 label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
 label.f.wide { grid-column: span 2; }
+.verans label.c { margin-bottom: 6px; }
 label.c { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-input[type=text], input[type=number], select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); width: 100%; }
-input.mono { font-family: var(--mono); font-size: 12px; }
 input:invalid { border-color: var(--warn); }
-.hint { color: var(--text-3); font-size: 12px; margin: 8px 0 0; }
 .modems { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
 .modem { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); }
 .modem.off { opacity: .7; }
@@ -92,12 +37,8 @@ input:invalid { border-color: var(--warn); }
 .ver .off { color: var(--text-3); }
 .checks { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
 .prog { display: flex; gap: 6px; }
-button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger:hover:not(:disabled) { border-color: var(--warn); color: var(--warn); }
-button.small { padding: 2px 8px; font-size: 12px; }
+.prog input { flex: 1; }
+label.f { min-width: 0; }
 .test { margin-top: 10px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; }
 .test.ok { background: var(--ok-bg); color: var(--ok); }
 .test.bad { background: var(--warn-bg); color: var(--warn); }
@@ -109,7 +50,6 @@ button.small { padding: 2px 8px; font-size: 12px; }
 details { margin-top: 10px; font-size: 12px; color: var(--text-2); }
 details table { border-collapse: collapse; margin-top: 6px; font-family: var(--mono); }
 details td { padding: 1px 12px 1px 0; }
-.bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; }
 footer { background: var(--surface); border-top: 1px solid var(--border); padding: 10px 24px; display: flex; gap: 10px; align-items: center; }
 footer .state { color: var(--text-3); font-size: 13px; }
 footer .state.dirty { color: var(--warn); }
@@ -123,18 +63,31 @@ footer .state.dirty { color: var(--warn); }
 .scan td.path { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .scan .note { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 .scan .head { display: flex; align-items: center; gap: 10px; }
+button.small { font-size: 13px; padding: 2px 10px; }
+.scan table, .test table { display: block; overflow-x: auto; }
+@media (min-width: 701px) and (pointer: fine) { button.small { min-height: 28px; font-size: 12px; } }
+@media (max-width: 700px) {
+  .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  label.f.wide { grid-column: 1 / -1; }
+  label.f, label.c { font-size: 14px; }
+  .station-head, .modem-head { flex-wrap: wrap; }
+  .toolbar .sep { display: none; }
+  .station { padding: 14px 12px; }
+  /* Save stays in reach; the program's name and version scroll with the page. */
+  footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; padding: 8px 12px; flex-wrap: wrap; gap: 8px; }
+  footer .state:empty { display: none; }
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>Configuration</h1>
-  <span class="meta" id="path"></span>
-  <span class="spacer"></span>
-  <a href="/wizard">Setup wizard</a>
-  <a href="/modems" title="Which modems have been tested with which client programs, and the modem catalog">Modems</a>
-  <a href="/bandplan" title="The Modem Multiplexer frequency plan for testing on 40 m and 20 m">Band plan</a>
-  <a href="/about">About</a>
-  <a href="/">← Status</a>
+  <div class="top">
+    <h1>Configuration</h1>
+    <span class="meta" id="path"></span>
+    <span class="spacer"></span>
+    <a href="/wizard">Setup wizard</a>
+  </div>
+  <!--NAV /config-->
 </header>
 <main>
   <div id="banner"></div>
@@ -144,15 +97,19 @@ footer .state.dirty { color: var(--warn); }
       <label class="f">Address<input type="text" id="dash-host" disabled></label>
       <label class="f">Port<input type="number" id="dash-port" min="1" max="65535"></label>
       <label class="f">&nbsp;<button id="dash-apply">Apply port</button></label>
-      <label class="f">Colour scheme<select id="theme">
-        <option value="system">System (follow Windows)</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-        <option value="night" title="Dim red on black, keeps your night vision">Night (red)</option>
-      </select></label>
     </div>
-    <p class="hint">Where the status page and this page are served. Apply port opens the new port, saves it in the file (with a backup), closes the old one and opens this page at the new address. VarAC and the modems aren't affected. The colour scheme is saved in the file as soon as you pick it and used on every page.</p>
+    <p class="hint">Where the status page and this page are served. Apply port opens the new port, saves it in the file (with a backup), closes the old one and opens this page at the new address. VarAC and the modems aren't affected.</p>
+    <div class="nets" id="networks">
+      <label class="c"><input type="checkbox" data-net="home" disabled> Allow paired devices on the home network</label>
+      <p class="hint" id="net-home">Loading…</p>
+      <label class="c"><input type="checkbox" data-net="tailscale" disabled> Allow paired devices over Tailscale</label>
+      <p class="hint" id="net-tailscale"></p>
+      <p class="hint">Takes effect as soon as you change it, and is saved in the file. Pair a phone or tablet on the <a href="/phones">Phones/Tablets page</a>; a device that isn't paired gets only the pairing page. Tailscale encrypts the connection; the home network doesn't. The home network is whatever private network this PC is on: turn it off if you take the PC to a hotel or other public Wi-Fi. This PC always works, at 127.0.0.1.</p>
+    </div>
+    <label class="c"><input type="checkbox" id="updates-check"> Check for new versions automatically</label>
+    <p class="hint">Shortly after a start and once a day, the multiplexer asks downloads.k3jsj.net whether there is a new version, and says so on the status page. It sends only its own version number, and never downloads or installs anything itself. Saved in the file as soon as you change it.</p>
   </section>
+  <section class="station" id="verans" hidden></section>
   <div class="toolbar" id="toolbar" hidden></div>
   <div id="stations"></div>
 </main>
@@ -164,24 +121,19 @@ footer .state.dirty { color: var(--warn); }
   <span class="spacer"></span>
   <button class="danger" id="restart" title="Stop everything and start again from the saved configuration file. VarAC's links drop for a few seconds; the modem programs keep running.">Restart multiplexer</button>
 </footer>
-<div class="project" role="contentinfo" aria-label="About">
-  <a href="https://k3jsj.net/software/modem-multiplexer" target="_blank" rel="noopener">Modem Multiplexer</a>
-    <span class="dot">·</span> Made in Bowie, MD USA by Jason Johnson, K3JSJ
-    <span class="dot">·</span> Copyright &copy; 2026
-    <span class="dot">·</span> Git: <a href="https://github.com/VikingNation/modem-multiplexer-public" target="_blank" rel="noopener">Modem Multiplexer</a>
-    <br><span id="build">Version –</span>
-</div>
+<!--FOOT-->
 </div>
 
 <script>
 "use strict";
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const TYPES = [["vara", "VARA"], ["mercury", "Mercury"], ["data2g", "Data2G"], ["generic-vara", "Other (VARA interface)"], ["auto", "Auto (from VERSION)"]];
+/*SHARED*/
+const TYPES = [["vara", "VARA"], ["mercury", "Mercury"], ["data2g", "Data2G"], ["ardop", "ARDOP"], ["generic-vara", "Other (VARA interface)"], ["auto", "Auto (from VERSION)"]];
 
 let stations = [];
+let version = {};        // [version]: { answer, vara_hf, vara_fm }
+let varaVersions = { hf: [], fm: [] };
 let running = new Map();  // "station/modem" -> { connected, version }, from the running mux
-let saved = "";          // JSON of the form as loaded or last saved
+let saved = "";          // form() as JSON, as loaded or last saved
 const tests = new Map(); // "s/m" -> { cls, text }
 const msets = new Map(); // "s/m" -> { cls, html }: the modem's own settings (Set its ports and callsign)
 const scans = new Map(); // station index -> { state: "wait" | "done" | "error", programs, error, added: Set }
@@ -201,6 +153,12 @@ function catalogFor(m, loose = true) {
     if (e || !loose) return e || null;
   }
   return loose && m.type !== "generic-vara" && m.type !== "auto" ? list.find((x) => x.driver === m.type) || null : null;
+}
+// The catalog modem whose test results a card may show: not for a program that isn't that modem's
+// (ARDOP picked, but the program is ardopcf.exe).
+function compatEntry(m) {
+  const e = catalogFor(m, false), file = (m.program || "").trim().replace(/^"|"$/g, "").split(/[\\/]/).pop().toLowerCase();
+  return e && (!file || e.exe.some((n) => n.toLowerCase() === file)) ? e : null;
 }
 const STATUS = { validated: "Validated", issues: "Works, with known issues", "not-working": "Doesn't work" };
 function compatLine(e) {
@@ -259,6 +217,7 @@ function scanPanel(si) {
     else if (p.used_by) note = `Used by ${esc(p.used_by)}.`;
     if (p.type === "data2g") note += `${note ? " " : ""}Data2G needs its own settings file for each callsign (--config): the setup wizard makes it, or fill in Arguments yourself.`;
     if (other && sharable && p.type !== "data2g") note += `${note ? " " : ""}One ${esc(p.name)} can serve several callsigns, each with its own settings file (for Aether 0.3.0 and later, a radio added in its Setup): after Add, set the card's Settings file to that callsign's file.`;
+    if (p.type === "ardop") note += `${note ? " " : ""}The mux translates between VarAC and ARDOP: calls, CQs, beacons and broadcasts. Only stations running this mux (beta4 or later) with ARDOP see its CQs, beacons and broadcasts. ARDOP needs no KISS port.`;
     if (p.type === "generic-vara") note += `${note ? " " : ""}The mux talks to it as a VARA-style modem, with no fix-ups.`;
     const btn = sc.added.has(i) || mine ? `<span style="color:var(--ok)">Added</span>`
       : `<button class="small" data-act="scan-add" data-i="${i}" ${shared ? "disabled" : ""}>Add</button>`;
@@ -286,7 +245,9 @@ async function load() {
     } else {
       stations = j.stations;
     }
-    saved = JSON.stringify(stations);
+    version = j.version;
+    varaVersions = { hf: j.vara_hf_versions, fm: j.vara_fm_versions };
+    saved = JSON.stringify(form());
     tests.clear(); msets.clear(); scans.clear();
     await loadCatalog();
     render();
@@ -295,7 +256,109 @@ async function load() {
   }
 }
 
-function dirty() { return JSON.stringify(stations) !== saved; }
+function form() { return { stations, version }; }
+function dirty() { return JSON.stringify(form()) !== saved; }
+
+// The networks paired devices may connect over: used and saved at once, not with Save.
+const netBoxes = [...document.querySelectorAll("#networks input[data-net]")];
+let netsBusy = false;
+function showNets(list) {
+  for (const n of list) {
+    const box = netBoxes.find((b) => b.dataset.net === n.net);
+    box.checked = n.on; box.disabled = false;
+    $(`net-${n.net}`).textContent = n.note;
+  }
+}
+async function loadNets() {
+  if (netsBusy || document.hidden) return;
+  try {
+    const r = await fetch("/api/config/networks", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (!netsBusy) showNets(j.networks);
+  } catch (e) { $("net-home").textContent = `Can't read the networks: ${e.message}`; }
+}
+$("networks").addEventListener("change", async (e) => {
+  const on = (net) => netBoxes.find((b) => b.dataset.net === net).checked;
+  netsBusy = true;
+  for (const b of netBoxes) b.disabled = true;
+  try {
+    const j = await post("/api/config/networks", { local_network: on("home"), tailscale: on("tailscale") });
+    showNets(j.networks);
+    banner("ok", `Paired devices ${e.target.dataset.net === "home" ? "on the home network" : "over Tailscale"}: ${e.target.checked ? "allowed" : "not allowed"}${j.backup ? ` (old file kept as ${j.backup})` : ""}.`);
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    for (const b of netBoxes) b.disabled = false;
+    banner("warn", `Not changed: ${err.message}`);
+  } finally { netsBusy = false; }
+});
+loadNets();
+setInterval(loadNets, 5000);
+
+// Check for new versions automatically: saved in [updates] at once.
+$("updates-check").addEventListener("change", async (e) => {
+  const box = e.target;
+  box.disabled = true;
+  try {
+    const j = await post("/api/config/updates", { check: box.checked });
+    box.checked = j.check;
+    banner("ok", `Checking for new versions automatically is ${j.check ? "on" : "off"}${j.backup ? ` (old file kept as ${j.backup})` : ""}.`);
+  } catch (err) {
+    box.checked = !box.checked;
+    banner("warn", `Not changed: ${err.message}`);
+  } finally { box.disabled = false; }
+});
+
+// The answer to VERSION. HF and FM modems each need a VARA version; VARA itself doesn't.
+const HF_TYPES = new Set(["mercury", "data2g", "ardop"]);
+const compatible = () => version.answer === "vara-compatible";
+const bandOf = (m) => m.band || (HF_TYPES.has(m.type) ? "hf" : null);
+function versionNeeds() {
+  const need = { hf: false, fm: false, unknown: [] };
+  for (const s of stations) if (s.enabled) for (const m of s.modems) {
+    if (!m.enabled || m.type === "vara") continue;
+    const b = bandOf(m);
+    if (b) need[b] = true; else need.unknown.push(`${s.name} ${m.name}`);
+  }
+  return need;
+}
+function versionMissing() {
+  if (!compatible()) return "";
+  const need = versionNeeds();
+  if (need.unknown.length) return `choose HF or FM on the card of ${need.unknown.join(", ")}.`;
+  const no = ["hf", "fm"].filter((b) => need[b] && !version[`vara_${b}`]).map((b) => `VARA ${b.toUpperCase()}`);
+  return no.length ? `pick the ${no.join(" and the ")} version under Version answer.` : "";
+}
+function renderVersion() {
+  const el = $("verans"), need = versionNeeds();
+  el.hidden = !stations.length;
+  const radio = (v, label) => `<label class="c"><input type="radio" name="answer" value="${v}" ${version.answer === v ? "checked" : ""}> ${label}</label>`;
+  const pick = (b) => {
+    const now = version[`vara_${b}`] || "", list = varaVersions[b];
+    const opts = list.map((v) => `<option${v === now ? " selected" : ""}>${esc(v)}</option>`).join("");
+    const old = now && !list.includes(now) ? `<option value="${esc(now)}" selected>${esc(now)} (not known)</option>` : "";
+    return `<label class="f">VARA ${b.toUpperCase()} version<select data-v="vara_${b}" required><option value="">Choose…</option>${old}${opts}</select></label>`;
+  };
+  const picks = ["hf", "fm"].filter((b) => need[b]).map(pick).join("");
+  const sb = need.hf || !need.fm ? "hf" : "fm";
+  const sample = `VARA ${sb.toUpperCase()} v${version[`vara_${sb}`] || "x.y.z"} compatible (${sb === "hf" ? "Mercury 1.9.24" : "modem name and version"})`;
+  el.innerHTML = `<div class="station-head"><h2>Version answer</h2></div>
+    <p class="hint">What a modem's answer becomes when VarAC (or another program) asks its version. VARA's own answer never changes.</p>
+    <div class="verans">
+      ${radio("modem", "Each modem's own version")}
+      <p class="hint" style="margin:0 0 8px 24px"><b>Warning:</b> with Data2G and Aether, VarAC logs "Failed to read VARA version" at every start. It carries on working.</p>
+      ${radio("vara-compatible", "VARA compatible")}
+    </div>
+    ${version.answer ? "" : `<p class="hint">Not chosen yet: Mercury and Data2G are given as VARA HF v4.9.3 (or version_to_app in the file), other modems give their own.</p>`}
+    ${compatible() ? `<div class="grid">${picks}</div>
+      <p class="hint">${picks ? `Example: <span class="mono">${esc(sample)}</span>. ` : "Nothing to pick: no enabled modem besides VARA says whether it is HF or FM. "}${need.unknown.length ? `Choose HF or FM on the card of ${esc(need.unknown.join(", "))}.` : ""}</p>` : ""}`;
+}
+$("verans").addEventListener("change", (e) => {
+  const el = e.target;
+  if (el.name === "answer") version.answer = el.value;
+  else if (el.dataset.v) version[el.dataset.v] = el.value || null;
+  render();
+});
 
 function updateFooter() {
   const d = dirty();
@@ -349,7 +412,7 @@ function newStation() {
     orig_name: null, name: `N${n}CALL`, enabled: true,
     listen_cmd_port: max(stations.map((s) => s.listen_cmd_port), 8200) + 100,
     listen_kiss_port: hasKiss ? max(stations.map((s) => s.listen_kiss_port), 8099) + 1 : null,
-    tx_modem: null, relisten_guard_secs: null,
+    tx_modem: null, relisten_guard_secs: null, rig: newRig(),
     modems: [{ orig_name: null, name: "VARA", type: "vara", enabled: true, listen: true, host: "127.0.0.1",
       cmd_port: Math.ceil((modemTop + 1) / 100) * 100, data_port: null,
       kiss_port: modems.some((m) => m.kiss_port != null) ? max(modems.map((m) => m.kiss_port), 18099) + 1 : null,
@@ -358,6 +421,7 @@ function newStation() {
 }
 
 function render() {
+  renderVersion();
   renderToolbar();
   const enabledCount = stations.filter((s) => s.enabled).length;
   $("stations").innerHTML = stations.map((st, si) => {
@@ -383,6 +447,7 @@ function render() {
         <label class="f">TX modem at start-up<select data-k="tx_modem">${txOpts.join("")}</select></label>
         ${field("Relisten guard (s)", "relisten_guard_secs", st.relisten_guard_secs, { type: "number", min: 0, step: 0.5, placeholder: "3" })}
       </div>
+      ${rigFields(st, si)}
       <p class="hint">VarAC connects to the VarAC ports (set them in VarAC as VARA's ports). The TX modem picked on the status page is remembered and wins over the one here.</p>
       <div class="modems">${st.modems.map((m, mi) => modemCard(st, si, m, mi)).join("")}</div>
       <p><button data-act="add">+ Add modem</button> <button data-act="scan" title="Look for the catalog's modem programs on this PC and add one to this callsign">Scan for modems</button></p>
@@ -390,6 +455,36 @@ function render() {
     </section>`;
   }).join("");
   updateFooter();
+}
+
+// The callsign's radio (st.rig: { type, host, port, poll_secs }).
+const RIGS = [["none", "None", null], ["flrig", "FLRIG", 12345], ["hamlib", "Hamlib", 4532]];
+const newRig = () => ({ type: "none", host: "127.0.0.1", port: null, poll_secs: 2 });
+const rigPort = (type) => RIGS.find((r) => r[0] === type)?.[2] ?? null;
+function rigFields(st, si) {
+  const r = st.rig || (st.rig = newRig()), t = tests.get(`${si}/rig`);
+  const sel = `<label class="f">Radio (to show its frequency)<select data-k="rig.type">${RIGS.map(([v, l]) => `<option value="${v}"${r.type === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>`;
+  if (r.type === "none") return `<div class="grid" style="margin-top:10px">${sel}</div>`;
+  const how = r.type === "flrig"
+    ? "Start FLRIG yourself. Its port is in FLRIG under Config, Setup, on the Server tab (usually 12345)."
+    : `Start rigctld yourself, for example <span class="mono">rigctld -m 3073 -r COM5 -s 19200 -T 127.0.0.1</span>, with your radio's model number (<span class="mono">rigctld -l</span> lists them), COM port and speed, and without <span class="mono">--vfo</span>.`;
+  return `<div class="grid" style="margin-top:10px">${sel}
+        ${field("Radio address", "rig.host", r.host, { required: true })}
+        ${field("Radio port", "rig.port", r.port, { type: "number", min: 1, max: 65535, placeholder: `${rigPort(r.type)} (usual)` })}
+        <label class="f">&nbsp;<button data-act="rig-test">Test radio</button></label>
+      </div>
+      ${t ? `<div class="test ${t.cls}">${esc(t.text)}</div>` : ""}
+      <p class="hint">${how} The multiplexer only reads the frequency and mode, and not while transmitting. It never sets anything on the radio.</p>`;
+}
+function onRigInput(si, key, value) {
+  const r = stations[si].rig;
+  tests.delete(`${si}/rig`);
+  if (key === "type") {
+    // The other program's usual port isn't kept.
+    if (r.port === rigPort(r.type)) r.port = null;
+    if (!r.host.trim()) r.host = "127.0.0.1";
+  }
+  r[key] = key === "port" ? num(value) : value;
 }
 
 // The Type menu: the catalog's modems by name (each sets its driver), then the plain drivers.
@@ -424,10 +519,11 @@ function modemCard(st, si, m, mi) {
       <button class="small danger" data-act="remove" ${st.modems.length === 1 ? "disabled" : ""}>Remove</button>
     </div>
     <div class="ver" data-ver="${esc(verKey(st, m))}">${verHtml(verKey(st, m))}</div>
-    ${(() => { const e = cat && catalogFor(m, false) || (cat && catalogOf.get(m) && catalogFor(m)); return e ? `<div class="compat">${esc(e.name)}: ${compatLine(e)} · <a href="/modems">Modems page</a></div>` : ""; })()}
+    ${(() => { const e = compatEntry(m); return e ? `<div class="compat">${esc(e.name)}: ${compatLine(e)} · <a href="/modems">Modems page</a></div>` : ""; })()}
     <div class="grid">
       ${field("Name", "name", m.name, { required: true })}
       <label class="f">Type<select data-k="type">${typeOpts}</select></label>
+      ${compatible() && m.type !== "vara" ? `<label class="f">HF or FM (for the version answer)<select data-k="band" required>${bandOf(m) ? "" : `<option value="">Choose…</option>`}${["hf", "fm"].map((b) => `<option value="${b}"${bandOf(m) === b ? " selected" : ""}>${b.toUpperCase()}</option>`).join("")}</select></label>` : ""}
       ${field("Host", "host", m.host, { required: true })}
       ${field(`Command port`, "cmd_port", m.cmd_port, { type: "number", min: 1, max: 65534, required: true })}
       ${field("Data port", "data_port", m.data_port, { type: "number", min: 1, max: 65535, placeholder: m.cmd_port ? `${Number(m.cmd_port) + 1} (command + 1)` : "command + 1" })}
@@ -440,6 +536,7 @@ function modemCard(st, si, m, mi) {
       <label class="c"><input type="checkbox" data-k="listen" ${m.listen ? "checked" : ""}> Listen for calls</label>
       <label class="c" title="At mux start-up, start this program unless its command port already answers. It isn't restarted if it exits; the status page has a Start button."><input type="checkbox" data-k="start_with_mux" ${m.start_with_mux ? "checked" : ""}> Start with the mux</label>
       ${m.type === "data2g" ? `<label class="c" title="Before the mux starts Data2G, take input_device and output_device out of the Data2G config file named by --config, so Data2G starts with no sound devices and you pick them by hand. A workaround for Data2G hanging at start-up on a misbehaving sound device (e.g. VB-Audio loopback). Off by default."><input type="checkbox" data-k="clear_sound_devices" ${m.clear_sound_devices ? "checked" : ""}> Clear sound devices before start</label>` : ""}
+      ${m.type === "ardop" ? `<label class="c" title="Call with ARDOP_Win's Burst call: quicker, but only a station whose ARDOP has Burst Mode can answer. Off: an ordinary call, which any ARDOP answers and which changes to Burst Mode by itself if both have it."><input type="checkbox" data-k="burst_call" ${m.burst_call ? "checked" : ""}> Burst calls</label>` : ""}
       <span class="spacer"></span>
       <button data-act="test">Test connection</button>
     </div>
@@ -513,21 +610,8 @@ function showDash(j) {
   const i = dashListen.lastIndexOf(":");
   $("dash-host").value = dashListen.slice(0, i);
   $("dash-port").value = dashListen.slice(i + 1);
-  $("theme").value = j.web_theme || "system";
+  $("updates-check").checked = j.updates_check;
 }
-// Colour scheme: shown at once, saved in [web] theme.
-$("theme").addEventListener("change", async (e) => {
-  const sel = e.target, theme = sel.value, was = document.documentElement.dataset.theme || "system";
-  document.documentElement.dataset.theme = theme;
-  sel.disabled = true;
-  try {
-    const j = await post("/api/config/theme", { theme });
-    banner("ok", `Colour scheme saved: ${sel.options[sel.selectedIndex].text}${j.backup ? ` (old file kept as ${j.backup})` : ""}.`);
-  } catch (err) {
-    document.documentElement.dataset.theme = was; sel.value = was;
-    banner("warn", `Colour scheme not saved: ${err.message}`);
-  } finally { sel.disabled = false; }
-});
 async function applyPort() {
   const port = Number($("dash-port").value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) { banner("warn", "Pick a port from 1 to 65535."); return; }
@@ -574,7 +658,7 @@ function verHtml(key) {
 async function refreshVersions() {
   try {
     const s = await (await fetch("/api/status", { cache: "no-store" })).json();
-    $("build").innerHTML = buildHtml(s);
+    showBuild(s);
     const files = new Map((s.programs || []).map((p) => [`${p.station}/${p.modem}`, p.file_version]));
     running = new Map(s.instances.flatMap((i) => i.modems.map((m) => {
       const k = `${i.name}/${m.name}`;
@@ -585,27 +669,23 @@ async function refreshVersions() {
   for (const el of document.querySelectorAll("[data-ver]")) el.innerHTML = verHtml(el.dataset.ver);
 }
 
-// The build: version and the git commit it was made from (linked on GitHub when it is a
-// commit there, i.e. not "unknown" or with "+changes").
-function buildHtml(s) {
-  const c = s.commit || "unknown", hash = c.replace(/\+changes$/, "");
-  const link = c !== "unknown"
-    ? `<a href="https://github.com/VikingNation/modem-multiplexer-public/commit/${esc(hash)}" target="_blank" rel="noopener">${esc(hash)}</a>${c.endsWith("+changes") ? " + local changes" : ""}`
-    : "unknown";
-  return `Version ${esc(s.version)} · commit ${link}${s.commit_date && s.commit_date !== "unknown" ? ` (${esc(s.commit_date)})` : ""}`;
-}
 function locate(el) {
   const s = el.closest("[data-s]"), m = el.closest("[data-m]");
   return { si: s ? Number(s.dataset.s) : -1, mi: m ? Number(m.dataset.m) : -1 };
 }
 
 const NUMS = new Set(["listen_cmd_port", "listen_kiss_port", "relisten_guard_secs", "cmd_port", "data_port", "kiss_port"]);
-const OPTIONAL = new Set(["tx_modem", "program", "settings_file"]);
+const OPTIONAL = new Set(["tx_modem", "program", "settings_file", "band"]);
 
 function onInput(e) {
   const el = e.target, k = el.dataset.k;
   if (!k) return;
   const { si, mi } = locate(el);
+  if (k.startsWith("rig.")) {
+    onRigInput(si, k.slice(4), el.value);
+    if (e.type === "change" && el.tagName === "SELECT") render(); else updateFooter();
+    return;
+  }
   const obj = mi >= 0 ? stations[si].modems[mi] : stations[si];
   let v = el.type === "checkbox" ? el.checked : NUMS.has(k) ? num(el.value) : el.value;
   if (k === "type") {
@@ -627,12 +707,6 @@ function onInput(e) {
   if (e.type === "change" && (el.tagName === "SELECT" || el.type === "checkbox")) render(); else updateFooter();
 }
 
-async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "X-Mux": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
 
 async function onClick(e) {
   const b = e.target.closest("button[data-act]");
@@ -731,6 +805,16 @@ async function onClick(e) {
       catch (err) { msets.set(key, { cls: "bad", html: esc(err.message) }); }
       render(); return;
     }
+    case "rig-test": {
+      const key = `${si}/rig`, t = { cls: "wait", text: "Asking the radio…" };
+      tests.set(key, t); render();
+      const show = (cls, text) => { if (tests.get(key) === t) { tests.set(key, { cls, text }); render(); } }; // unless changed meanwhile
+      try {
+        const j = await post("/api/config/rig-test", st.rig);
+        show("ok", `The radio is on ${(j.hz / 1e6).toFixed(6)} MHz${j.mode ? `, ${j.mode}` : ""}${j.band ? `, ${j.band.replace(/(c?m)$/, " $1")}` : ""}.`);
+      } catch (err) { show("bad", err.message); }
+      return;
+    }
     case "test": {
       const m = list[mi];
       const key = `${si}/${mi}`;
@@ -749,9 +833,15 @@ async function onClick(e) {
 }
 
 async function save() {
+  const missing = versionMissing();
+  if (missing) {
+    banner("warn", `Not saved: ${missing}`);
+    $("verans").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
   $("save").disabled = true;
   try {
-    const j = await post("/api/config", stations);
+    const j = await post("/api/config", form());
     if (j.changed) {
       banner("ok", `Saved. The old file is kept as ${j.backup}.\nClick Restart multiplexer to use the new settings.`);
     } else {
@@ -775,23 +865,19 @@ function confirmDiscard() { return $("reload").dataset.armed === "1" ? true : ($
 let leaving = false; // the page reloads itself after a restart the user confirmed
 window.addEventListener("beforeunload", (e) => { if (dirty() && !leaving) { e.preventDefault(); e.returnValue = ""; } });
 
+// This page is always served on this PC's own address, so after a restart it is gone from here
+// only if the port changed.
 // Restart the mux from the saved file, wait until it is back, then reload this page.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function resetRestart() { const b = $("restart"); b.dataset.armed = ""; b.disabled = false; b.textContent = "Restart multiplexer"; }
+function resetRestart() { const b = $("restart"); b.disabled = false; b.textContent = "Restart multiplexer"; }
 function sameServer(listen) {
   const i = listen.lastIndexOf(":");
-  const host = listen.slice(0, i).replace(/^\[|\]$/g, ""), port = listen.slice(i + 1);
-  const anyLocal = ["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"].includes(host);
-  return port === location.port && (anyLocal || host === location.hostname);
+  return listen.slice(i + 1) === (location.port || "80");
 }
 async function restartMux() {
   const b = $("restart");
-  if (b.dataset.armed !== "1") {                 // two-step confirm, no browser dialog
-    b.dataset.armed = "1";
-    b.textContent = dirty() ? "Unsaved changes will be lost: click again to restart" : "Click again to restart";
-    setTimeout(() => { if (b.dataset.armed === "1" && !b.disabled) resetRestart(); }, 4000);
-    return;
-  }
+  const text = `It starts again from the saved file. VarAC's links drop for a few seconds, and a session in progress is interrupted; the modem programs keep running.${dirty() ? " Your unsaved changes will be lost." : ""}`;
+  if (!await askUser({ title: "Restart the multiplexer?", text, go: "Restart" })) return;
   b.disabled = true; b.textContent = "Restarting…";
   let before = null;
   try { before = (await (await fetch("/api/status", { cache: "no-store" })).json()).started; } catch {}
@@ -799,7 +885,7 @@ async function restartMux() {
   try { j = await post("/api/restart", {}); }
   catch (err) { banner("warn", err.message); resetRestart(); return; }
   if (!j.web_enabled) { banner("info", "Restarting. The new configuration turns the status page off, so this page won't come back."); return; }
-  if (!sameServer(j.web)) { banner("info", `Restarting. The status page moves to http://${j.web}/ (this page won't come back here).`); return; }
+  if (!sameServer(j.web)) { banner("info", `Restarting. The status page moves to http://${j.local}/ (this page won't come back here).`); return; }
   banner("info", "Restarting the multiplexer… this page reloads when it is back.");
   const t0 = Date.now();
   while (Date.now() - t0 < 30000) {
@@ -816,14 +902,6 @@ $("restart").addEventListener("click", restartMux);
 load();
 refreshVersions();
 setInterval(refreshVersions, 3000);
-// The bottom bar is fixed in view: keep room for it at the end of the page, whatever its
-// height (it wraps on narrow windows).
-(() => {
-  const bar = document.querySelector(".bottom");
-  const fit = () => { document.body.style.paddingBottom = `${bar.offsetHeight + 12}px`; };
-  if (window.ResizeObserver) new ResizeObserver(fit).observe(bar); else window.addEventListener("resize", fit);
-  fit();
-})();
 </script>
 </body>
 </html>

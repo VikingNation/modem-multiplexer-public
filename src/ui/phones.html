@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phones/Tablets · Modem Multiplexer ({{VERSION}})</title>
+<link rel="stylesheet" href="/mux.css">
+<style>
+main { max-width: 760px; }
+p { margin: 0 0 10px; color: var(--text-2); }
+ol, ul.may { margin: 0 0 10px; padding-left: 22px; color: var(--text-2); }
+li { margin-bottom: 6px; }
+label.f { display: grid; gap: 4px; margin: 0 0 12px; font-weight: 600; }
+.code-box { display: grid; gap: 18px; justify-items: center; }
+/* Always black on white, or the camera can't read it. */
+#qr { width: min(280px, 100%); background: #fff; border-radius: 10px; overflow: hidden; line-height: 0; }
+#qr svg { width: 100%; height: auto; }
+.typed { width: 100%; }
+#code { font: 650 30px/1.3 var(--mono); letter-spacing: .06em; color: var(--text); margin: 4px 0; }
+#left { font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (min-width: 701px) { .code-box { grid-template-columns: 280px 1fr; align-items: start; justify-items: stretch; } }
+.phone { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.phone div { flex: 1; min-width: 0; }
+.phone b { display: block; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>Phones/Tablets</h1></div>
+  <!--NAV /phones-->
+</header>
+<main>
+  <div class="banner" id="msg" role="status" hidden></div>
+
+  <section>
+    <h2>Add a phone</h2>
+    <div id="cannot" hidden></div>
+    <ul class="may" id="nets"></ul>
+    <div id="ready" hidden>
+      <p>Pair a phone or tablet so it can watch and control your station. A device that isn't paired gets only the pairing page.</p>
+      <label class="f" id="pick" hidden>Address the phone will use<select id="address"></select></label>
+      <p class="hint" id="net-hint"></p>
+      <button class="primary" id="add">Show QR code</button>
+    </div>
+    <div id="showing" hidden>
+      <div class="code-box">
+        <div id="qr"></div>
+        <div class="typed">
+          <ol>
+            <li>Scan the code with the phone's camera.</li>
+            <li>Open the link, then tap <b>Pair this phone</b>.</li>
+          </ol>
+          <p>Only the browser the link opens in is paired. To use another one, or if you can't scan, open <b class="mono" id="page"></b> in that browser and type:</p>
+          <p id="code"></p>
+          <p>Works once, for one phone. Time left: <span id="left"></span></p>
+          <p class="hint"><b>The page doesn't open on the phone?</b> Check that the phone is on the same network as this PC (not a guest Wi-Fi), or that Tailscale is on in both. Windows Firewall may be blocking it: answer <b>Allow</b> if Windows asks, or allow <span class="mono">modem-mux.exe</span> on private networks under "Allow an app through firewall". The multiplexer doesn't change the firewall.</p>
+          <p class="hint">Don't show this code to anyone else: whoever uses it first gets control.</p>
+          <button id="cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Paired phones</h2>
+    <div id="list"><p>Loading…</p></div>
+    <div class="btns" id="all-row" hidden><button class="danger" id="remove-all">Remove all phones</button></div>
+  </section>
+
+  <section>
+    <h2>What a paired phone can do</h2>
+    <ul class="may">
+      <li><b>Yes:</b> watch, change the TX modem, and Force disconnect.</li>
+      <li><b>No, only on this PC:</b> start modem programs, restart or shut down the multiplexer, change the configuration or the modem catalog, and add or remove phones.</li>
+    </ul>
+    <p class="hint">Paired phones connect only over the networks switched on in the <a href="/config#networks">Configuration</a>. A phone that isn't used for 90 days has to be paired again. If you lose a phone, remove it here: it stops working at once.</p>
+  </section>
+</main>
+<div class="bottom"><!--FOOT--></div>
+<script>
+"use strict";
+/*SHARED*/
+let until = 0;          // when the code shown here ends (this browser's clock), or 0
+let last = null;
+const NET = {
+  tailscale: "Tailscale address: the connection is encrypted by Tailscale.",
+  private: "Home network address: the connection is not encrypted. Others on the same network could read it and copy the phone's access. Use Tailscale if you can.",
+  name: "Make sure the phone knows this name. If the name is on your home network rather than Tailscale, the connection is not encrypted.",
+};
+
+function say(cls, text) { const m = $("msg"); m.hidden = !text; m.className = `banner ${cls}`; m.textContent = text; }
+
+function ago(now, t) {
+  const s = Math.max(0, now - t);
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+// The two networks: on or off, and the address.
+const NET_NAME = { home: "Home network", tailscale: "Tailscale" };
+function netsList(j) { return j.networks.map((n) => `<li><b>${NET_NAME[n.net]}:</b> ${esc(n.note)}</li>`).join(""); }
+
+// Why no phone can be added now, and what to do.
+function cannot(j) {
+  const switches = `<a href="/config#networks">the switches on the Configuration page</a>`;
+  const why = {
+    "off": `<p><b>No phone can connect: both networks are switched off.</b> Turn on the home network or Tailscale with ${switches}.</p>`,
+    "no-network": `<p><b>A phone can't reach the multiplexer now:</b> this PC has no address on a network that is switched on. Connect it, or see ${switches}. This page looks again by itself.</p>`,
+  };
+  return why[j.reach.problem] || "";
+}
+
+function render(j) {
+  last = j;
+  const bad = j.reach.problem;
+  if (until && bad) stopShowing();
+  $("cannot").hidden = !bad;
+  if (bad) $("cannot").innerHTML = cannot(j);
+  $("nets").innerHTML = netsList(j);
+  $("nets").hidden = !!until;
+  $("ready").hidden = !!bad || !!until;
+  $("showing").hidden = !until;
+  const sel = $("address"), urls = j.reach.addresses.map((a) => a.url);
+  if (urls.join() !== [...sel.options].map((o) => o.value).join()) {
+    const was = sel.value;
+    sel.replaceChildren(...j.reach.addresses.map((a) => new Option(`${a.url} (${{ tailscale: "Tailscale", private: "home network", name: "name" }[a.kind]})`, a.url)));
+    if (urls.includes(was)) sel.value = was;
+  }
+  $("pick").hidden = urls.length < 2;
+  netHint();
+  $("list").innerHTML = j.phones.length
+    ? j.phones.map((p) => `<div class="phone"><div><b>${esc(p.name)}</b><span class="hint">Added ${esc(new Date(p.added * 1000).toLocaleDateString())} · last seen ${ago(j.now, p.last_seen)}</span></div>
+      <button class="danger" data-id="${esc(p.id)}" data-name="${esc(p.name)}" aria-label="Remove ${esc(p.name)}">Remove</button></div>`).join("")
+    : `<p>None yet.${j.networks.some((n) => n.open) ? "" : " The multiplexer answers only on this PC until you add one."}</p>`;
+  $("all-row").hidden = j.phones.length < 2;
+}
+function netHint() {
+  const a = last?.reach.addresses.find((x) => x.url === $("address").value);
+  $("net-hint").textContent = a ? NET[a.kind] : "";
+}
+$("address").addEventListener("change", netHint);
+
+function stopShowing() {
+  until = 0;
+  $("qr").replaceChildren(); $("code").textContent = "";
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/phones", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (until && j.code.state !== "active") {
+      stopShowing();
+      if (j.code.state === "paired") say("ok", `${j.code.name} is paired and can watch and control the station.`);
+      else if (j.code.state === "too-many-tries") say("warn", "Too many wrong codes were tried, so that code was cancelled. If it wasn't you, find out who is on your network before you make another.");
+      else say("info", "That code has ended. Make a new one when you are ready.");
+    }
+    render(j);
+  } catch (e) { say("warn", `Can't read the list of phones: ${e.message}`); }
+}
+
+$("add").addEventListener("click", async () => {
+  say("", "");
+  $("add").disabled = true;
+  try {
+    const j = await post("/api/phones/code", { url: $("address").value });
+    $("qr").innerHTML = j.svg;
+    $("page").textContent = j.page;
+    $("code").textContent = `${j.code.slice(0, 4)}-${j.code.slice(4)}`;
+    until = Date.now() + j.seconds * 1000;
+    tick();
+  } catch (e) { say("warn", `No code was made: ${e.message}`); }
+  $("add").disabled = false;
+  await load();
+});
+$("cancel").addEventListener("click", async () => {
+  stopShowing();
+  try { await post("/api/phones/code/cancel"); } catch (e) { say("warn", `The code wasn't cancelled: ${e.message}. It ends by itself within 5 minutes.`); }
+  load();
+});
+// Leaving the page ends the code too.
+window.addEventListener("pagehide", () => {
+  if (until) fetch("/api/phones/code/cancel", { method: "POST", headers: { "X-Mux": "1" }, keepalive: true });
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted) { stopShowing(); load(); } });
+
+$("list").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button[data-id]");
+  if (!b) return;
+  const { id, name } = b.dataset;
+  if (!await askUser({ title: `Remove ${name}?`, text: "It can't connect any more, until you pair it again.", go: "Remove" })) return;
+  try { await post(`/api/phones/${encodeURIComponent(id)}/remove`); say("ok", `${name} was removed.`); } catch (e) { say("warn", `${name}: ${e.message}`); }
+  load();
+});
+$("remove-all").addEventListener("click", async () => {
+  if (!await askUser({ title: "Remove all phones?", text: "No phone can connect any more, until you pair it again.", go: "Remove all" })) return;
+  try { await post("/api/phones/remove-all"); say("ok", "All phones were removed."); } catch (e) { say("warn", e.message); }
+  load();
+});
+
+function tick() {
+  if (!until) return;
+  const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  $("left").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+setInterval(tick, 500);
+setInterval(load, 2000);
+load();
+loadBuild();
+</script>
+</body>
+</html>

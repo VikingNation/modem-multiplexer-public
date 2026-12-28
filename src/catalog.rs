@@ -33,6 +33,10 @@ pub const STATUSES: &[&str] = &["validated", "issues", "not-working", "untested"
 pub struct CatalogModem {
     pub id: String,
     pub name: String,
+    /// A longer name for the Compatibility table only. `name` is what a new modem, the Type menu
+    /// and the TX buttons get, so it stays short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_name: Option<String>,
     pub driver: ModemType,
     pub exe: Vec<String>,
     #[serde(default)]
@@ -129,7 +133,7 @@ pub fn check_modem(m: &CatalogModem) -> Result<()> {
         bail!("{}: the name is empty", m.id);
     }
     if m.driver == ModemType::Auto {
-        bail!("{}: pick a driver (vara, mercury, data2g or generic-vara)", m.id);
+        bail!("{}: pick a driver (vara, mercury, data2g, ardop or generic-vara)", m.id);
     }
     if m.exe.is_empty() || m.exe.iter().any(|e| e.trim().is_empty()) {
         bail!("{}: give at least one program name, such as VARA.exe", m.id);
@@ -349,6 +353,7 @@ pub fn state(config: &Path) -> State {
 pub fn save_modem(config: &Path, mut m: CatalogModem) -> Result<()> {
     m.id = m.id.trim().to_string();
     m.name = m.name.trim().to_string();
+    m.table_name = m.table_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
     m.exe = m.exe.iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect();
     m.search = m.search.iter().map(|s| s.trim().trim_matches('"').trim().to_string()).filter(|s| !s.is_empty()).collect();
     m.homepage = m.homepage.map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
@@ -543,7 +548,7 @@ mod tests {
     }
 
     fn modem(id: &str, driver: ModemType, exe: &[&str]) -> CatalogModem {
-        CatalogModem { id: id.into(), name: id.to_uppercase(), driver, exe: exe.iter().map(|s| s.to_string()).collect(), search: vec![], homepage: None, settings: None, shared: false }
+        CatalogModem { id: id.into(), name: id.to_uppercase(), table_name: None, driver, exe: exe.iter().map(|s| s.to_string()).collect(), search: vec![], homepage: None, settings: None, shared: false }
     }
 
     #[test]
@@ -557,6 +562,79 @@ mod tests {
         for r in &v.results {
             assert!(c.modems.iter().any(|m| m.id == r.modem), "result for unknown modem {}", r.modem);
         }
+    }
+
+    /// The short name goes to new modems and the Type menu, the long one to the table only.
+    /// ardopcf isn't published any more: its driver stays, for one added by hand.
+    #[test]
+    fn built_in_ardop() {
+        let c = parse_catalog(BUILT_IN_MODEMS).unwrap();
+        let ardop: Vec<&CatalogModem> = c.modems.iter().filter(|m| m.driver == ModemType::Ardop).collect();
+        assert_eq!(ardop.len(), 1);
+        assert_eq!((ardop[0].id.as_str(), ardop[0].name.as_str()), ("ardop-win", "ARDOP"));
+        assert_eq!(ardop[0].table_name.as_deref(), Some("ARDOP (to include burst mode)"));
+        assert!(!c.modems.iter().any(|m| m.id == "ardopcf" || m.exe.iter().any(|e| e.eq_ignore_ascii_case("ardopcf.exe"))));
+    }
+
+    /// No result without a record, except those that are the operator's word, with no test details.
+    #[test]
+    fn built_in_results_need_a_record() {
+        let v = parse_validation(BUILT_IN_VALIDATION).unwrap();
+        for r in v.results.iter().filter(|r| r.status != "untested") {
+            let told = r.status == "validated"
+                && match r.client.as_str() {
+                    "varac" => r.modem == "vara-fm",
+                    "safecomlink" => true,
+                    "winlink-express" => r.modem.starts_with("vara-"),
+                    _ => false,
+                };
+            assert!(told || (r.date.is_some() && r.modem_version.is_some() && r.client_version.is_some() && r.mux_version.is_some()), "{}/{}", r.modem, r.client);
+        }
+    }
+
+    /// Files from before `table_name`: published ones, and the user's own with an edited ARDOP
+    /// and an ardopcf (hidden, edited or added by hand).
+    #[test]
+    fn older_files_still_work() {
+        let old = r#"{"schema":1,"updated":"2999-01-01","modems":[
+            {"id":"ardop-win","name":"ARDOP (Winlink Express)","driver":"ardop","exe":["ARDOP_Win.exe"],"search":[]}]}"#;
+        assert_eq!(parse_catalog(old).unwrap().modems[0].table_name, None);
+
+        let dir = tmp("older");
+        let cfg = dir.join("mux.toml");
+        let local = r#"{"schema":1,"modems":[
+            {"id":"ardop-win","name":"My ARDOP","driver":"ardop","exe":["ARDOP_Win.exe"],"search":["D:\\Radio"]},
+            {"id":"ardopcf","name":"ardopcf","driver":"ardop","exe":["ardopcf.exe"],"search":[],"shared":true}],"removed":[]}"#;
+        std::fs::write(local_path(&cfg), local).unwrap();
+        let st = state(&cfg);
+        assert!(st.local_problem.is_none(), "{:?}", st.local_problem);
+        let win = st.modems.iter().find(|e| e.modem.id == "ardop-win").unwrap();
+        assert_eq!((win.origin, win.modem.name.as_str(), &win.modem.table_name), ("edited", "My ARDOP", &None));
+        // An edited ardopcf was "edited"; with no published one it is the user's own, and works.
+        let cf = st.modems.iter().find(|e| e.modem.id == "ardopcf").unwrap();
+        assert_eq!((cf.origin, cf.modem.driver, cf.modem.shared), ("added", ModemType::Ardop, true));
+        remove_modem(&cfg, "ardopcf").unwrap();
+        assert!(!state(&cfg).modems.iter().any(|e| e.modem.id == "ardopcf"));
+
+        // Hidden in the user's file, and no longer published: nothing to show, no error.
+        std::fs::write(local_path(&cfg), r#"{"schema":1,"removed":["ardopcf"]}"#).unwrap();
+        let st = state(&cfg);
+        assert!(st.local_problem.is_none() && st.hidden.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn table_name_is_saved() {
+        let dir = tmp("table-name");
+        let cfg = dir.join("mux.toml");
+        let mut m = modem("mine", ModemType::Ardop, &["ardopcf.exe"]);
+        m.table_name = Some("  Mine, in full ".into());
+        save_modem(&cfg, m.clone()).unwrap();
+        assert_eq!(read_local(&cfg).unwrap().modems[0].table_name.as_deref(), Some("Mine, in full"));
+        m.table_name = Some(" ".into());
+        save_modem(&cfg, m).unwrap();
+        assert!(!std::fs::read_to_string(local_path(&cfg)).unwrap().contains("table_name"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -74,6 +74,7 @@ pub fn run(path: &Path, st: &Station, verbose: bool) -> Result<()> {
         }
         c
     };
+    core.set_version_replies(&st.version_replies);
     let names = core.modem_names();
     let modem_of = |r: &Rec| {
         r.modem.as_deref().and_then(|n| names.iter().position(|x| x.eq_ignore_ascii_case(n))).unwrap_or(0)
@@ -153,7 +154,14 @@ pub fn run(path: &Path, st: &Station, verbose: bool) -> Result<()> {
             .split_whitespace()
             .filter_map(|h| u8::from_str_radix(h, 16).ok())
             .collect();
-        let out = match (dir.as_str(), port.as_str()) {
+        // ARDOP: Core saw the translator's output (ardop>core), not the modem's own bytes.
+        let ardop = st.modems.get(m).is_some_and(|(mc, _)| mc.kind == crate::config::ModemType::Ardop);
+        let dir = match (dir.as_str(), ardop) {
+            ("modem>mux", true) => continue,
+            ("ardop>core", true) => "modem>mux",
+            (d, _) => d,
+        };
+        let out = match (dir, port.as_str()) {
             ("app>mux", "cmd") => core.app_cmd(now, &bytes),
             ("app>mux", "data") => core.app_data(now, &bytes),
             ("app>mux", "kiss") => core.app_kiss(now, &bytes),

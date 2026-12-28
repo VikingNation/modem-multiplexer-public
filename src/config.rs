@@ -19,6 +19,12 @@ pub struct Config {
     /// Fix-up settings used by every instance unless the instance overrides them.
     #[serde(default)]
     pub fixups: Fixups,
+    /// What the client is told when it asks a modem that isn't VARA for its `VERSION`.
+    #[serde(default)]
+    pub version: VersionConfig,
+    /// The check for a new version of the mux.
+    #[serde(default)]
+    pub updates: UpdatesConfig,
     #[serde(rename = "instance", default)]
     pub instances: Vec<Instance>,
     #[serde(rename = "station", default)]
@@ -36,6 +42,8 @@ pub enum ModemType {
     Data2g,
     /// Any other modem with VARA's TCP interface: no Mercury fix-ups.
     GenericVara,
+    /// ARDOP (ARDOP_Win or ardopcf), through the translator in `src/ardop.rs`.
+    Ardop,
 }
 
 impl ModemType {
@@ -46,9 +54,69 @@ impl ModemType {
             ModemType::Vara => Some(Modem::Vara),
             ModemType::Mercury => Some(Modem::Mercury),
             ModemType::Data2g => Some(Modem::Data2G),
-            ModemType::GenericVara => Some(Modem::Other),
+            // The translator makes ARDOP look like a VARA-style modem with no fix-ups.
+            ModemType::GenericVara | ModemType::Ardop => Some(Modem::Other),
         }
     }
+}
+
+/// HF or FM: which list the VARA version a modem is compatible with comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Band {
+    Hf,
+    Fm,
+}
+
+impl ModemType {
+    /// The band of a modem whose `band` isn't set. None: it can't be told from the type (Aether,
+    /// for one, has the same program for both).
+    pub fn usual_band(self) -> Option<Band> {
+        match self {
+            ModemType::Mercury | ModemType::Data2g | ModemType::Ardop => Some(Band::Hf),
+            ModemType::Vara | ModemType::GenericVara | ModemType::Auto => None,
+        }
+    }
+}
+
+/// VARA HF releases to choose from, newest first. Only versions seen: installed on the bench or
+/// as the VARA author's setup file. Add new ones here.
+pub const VARA_HF_VERSIONS: [&str; 4] = ["4.9.3", "4.9.2", "4.9.1", "4.8.9"];
+/// VARA FM releases to choose from, as above.
+pub const VARA_FM_VERSIONS: [&str; 5] = ["4.4.3", "4.4.2", "4.4.1", "4.4.0", "4.3.9"];
+
+/// `[version] answer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VersionAnswer {
+    /// Each modem's own answer, as it came.
+    Modem,
+    /// `VERSION VARA HF vx.y.z compatible (<modem name and version>)`, or `VARA FM`: VARA's own
+    /// three words first, which is what VarAC reads (F22).
+    VaraCompatible,
+}
+
+/// `[version]`: the answer to the client's `VERSION`. Without `answer`, `version_to_app` (F22)
+/// decides, as before this setting existed. Genuine VARA always gives its own answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct VersionConfig {
+    pub answer: Option<VersionAnswer>,
+    /// The VARA HF version HF modems are said to be compatible with.
+    pub vara_hf: Option<String>,
+    /// The VARA FM version for FM modems.
+    pub vara_fm: Option<String>,
+}
+
+/// What becomes of one modem's answer to the client's `VERSION`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum VersionReply {
+    /// No `[version] answer`: F22 decides.
+    #[default]
+    AsBefore,
+    Own,
+    /// Compatible with this VARA, in VARA's own words: "HF v4.9.3" or "FM v4.4.3".
+    Compatible(String),
 }
 
 fn yes() -> bool {
@@ -77,8 +145,73 @@ pub struct StationCfg {
     pub relisten_guard_secs: Option<f64>,
     /// Per-station override of the global `[fixups]` table (whole table).
     pub fixups: Option<Fixups>,
+    /// The radio's frequency, for the status page.
+    pub rig: Option<RigCfg>,
     #[serde(rename = "modem")]
     pub modems: Vec<ModemCfg>,
+}
+
+/// The program the radio's frequency is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RigType {
+    #[default]
+    None,
+    /// FLRIG's XML-RPC server.
+    Flrig,
+    /// A running Hamlib `rigctld`.
+    Hamlib,
+}
+
+/// `[station.rig]`: where the radio's frequency and mode are read (never set).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RigCfg {
+    #[serde(rename = "type")]
+    pub kind: RigType,
+    pub host: String,
+    /// None: the program's usual port.
+    pub port: Option<u16>,
+    pub poll_secs: f64,
+}
+
+impl Default for RigCfg {
+    fn default() -> Self {
+        Self { kind: RigType::None, host: localhost(), port: None, poll_secs: 2.0 }
+    }
+}
+
+impl RigCfg {
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(if self.kind == RigType::Hamlib { 4532 } else { 12345 })
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if self.host.trim().is_empty() || self.host.chars().any(|c| c.is_whitespace() || c.is_control() || c == '/') {
+            bail!("the radio's address {:?} is not a host name or address", self.host);
+        }
+        if self.port == Some(0) {
+            bail!("the radio's port must be from 1 to 65535");
+        }
+        if !(1.0..=60.0).contains(&self.poll_secs) {
+            bail!("poll_secs must be from 1 to 60");
+        }
+        Ok(())
+    }
+}
+
+/// `[updates]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UpdatesConfig {
+    /// Look for a new version at start and once a day.
+    pub check: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { check: true }
+    }
 }
 
 /// A modem behind a station.
@@ -115,11 +248,20 @@ pub struct ModemCfg {
     /// loopback cables). Default false: the sound devices are left alone.
     #[serde(default)]
     pub clear_sound_devices: bool,
+    /// ARDOP only: call with ARDOP_Win's Burst call (`BURSTCALL`), which starts in Burst Mode.
+    /// Quicker, but only a station whose ARDOP has Burst Mode can answer. Default false: an
+    /// ordinary call, which any ARDOP answers and which changes to Burst Mode if both have it.
+    #[serde(default)]
+    pub burst_call: bool,
     /// The modem's own settings file, for the configuration page's "Set its ports" button,
     /// when it isn't the catalog's usual one: Aether's second radio, for example
     /// (`%APPDATA%\aether-hf\radios\2\station.toml`). `%NAME%` is an environment variable.
     #[serde(default)]
     pub settings_file: Option<String>,
+    /// "hf" or "fm": which VARA version `[version] answer = "vara-compatible"` names for it.
+    /// Default: HF for Mercury, Data2G and ARDOP; other types must then say. Not used for VARA.
+    #[serde(default)]
+    pub band: Option<Band>,
     /// This modem's fix-ups (whole table); default: the station's.
     pub fixups: Option<Fixups>,
 }
@@ -149,6 +291,10 @@ pub struct Station {
     pub tx: usize,
     /// Phase 3: `relisten_guard_secs` (None = the default).
     pub relisten_guard_secs: Option<f64>,
+    /// Per modem in `modems`: what the client is told when it asks for its `VERSION`.
+    pub version_replies: Vec<VersionReply>,
+    /// The radio to read, unless its type is "none".
+    pub rig: Option<RigCfg>,
 }
 
 impl Station {
@@ -179,10 +325,19 @@ impl Default for LogConfig {
 pub struct WebConfig {
     /// Serve the status page.
     pub enabled: bool,
-    /// Address for the status page. Keep it on 127.0.0.1 unless you want other PCs to see it.
+    /// Address for the status page. Phones use the switches below; another address here is always
+    /// open (only the pairing page, unless paired), and the page is served on 127.0.0.1 as well.
     pub listen: String,
+    /// More host names (or name:port) other PCs may open the pages by, besides the address.
+    pub allowed_hosts: Vec<String>,
     /// The pages' colour scheme: "system" (follow Windows), "light", "dark" or "night" (red).
+    /// Another device may have its own, in a cookie.
     pub theme: String,
+    /// Paired phones and tablets may connect over the home network.
+    pub local_network: bool,
+    /// Paired phones and tablets may connect over Tailscale. Not in the file: only if `listen` is
+    /// a Tailscale address (`WebConfig::tailscale`).
+    pub tailscale: Option<bool>,
 }
 
 /// The colour schemes the pages have.
@@ -194,11 +349,20 @@ impl WebConfig {
     pub fn theme(&self) -> &str {
         if THEMES.contains(&self.theme.as_str()) { &self.theme } else { "system" }
     }
+
+    /// Whether Tailscale is allowed. A file from before the switch, whose `listen` is this PC's
+    /// Tailscale address (100.64.0.0/10), stays on.
+    pub fn tailscale(&self) -> bool {
+        self.tailscale.unwrap_or_else(|| {
+            let host = self.listen.rsplit_once(':').map_or(self.listen.as_str(), |(h, _)| h);
+            host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
+        })
+    }
 }
 
 impl Default for WebConfig {
     fn default() -> Self {
-        Self { enabled: true, listen: "127.0.0.1:8088".into(), theme: "system".into() }
+        Self { enabled: true, listen: "127.0.0.1:8088".into(), allowed_hosts: Vec::new(), theme: "system".into(), local_network: true, tailscale: None }
     }
 }
 
@@ -324,6 +488,16 @@ pub struct Fixups {
     /// a client has sent a HAND command: the mux sends `HAND CANCEL` (does nothing, always
     /// OK), keeps the `REF` lines from VarAC and gives it VARA's `SN snr` instead.
     pub data2g_snr: bool,
+    /// F24: the mode Data2G sends KISS broadcasts in. Its own default, `qpsk-r1/5`, is 1200 Hz
+    /// wide whatever VarAC's bandwidth; `n10-qpsk-r1/5` is 500 Hz. Sent as `BCAST MODE 0 <mode>`
+    /// each time the mux connects to Data2G, which forgets it when the connection closes.
+    /// Empty = off (Data2G's own choice).
+    pub data2g_broadcast_mode: String,
+    /// F25: don't give VarAC a `BUFFER n` with n not smaller than the text it is sending. VarAC
+    /// seems to colour (text length - n) characters as sent, and logs an overflow each second
+    /// when that is negative: n counts its framing too. VARA first reports BUFFER once some of
+    /// the text is across, so VarAC manages without. The mux itself still uses the modem's n.
+    pub hold_full_buffer: bool,
 }
 
 impl Default for Fixups {
@@ -357,6 +531,8 @@ impl Default for Fixups {
             data2g_bitrate: true,
             version_to_app: "VERSION VARA HF v4.9.3".into(),
             data2g_snr: true,
+            data2g_broadcast_mode: "n10-qpsk-r1/5".into(),
+            hold_full_buffer: true,
         }
     }
 }
@@ -387,6 +563,9 @@ impl Config {
             }
             if !names.insert(st.name.to_ascii_lowercase()) {
                 bail!("two stations are named {:?}", st.name);
+            }
+            if let Some(r) = &st.rig {
+                r.check().with_context(|| format!("station {}", st.name))?;
             }
             self.check_station(st)?;
         }
@@ -422,7 +601,68 @@ impl Config {
             }
         }
         self.check_ports()?;
+        self.check_version()?;
         Ok(())
+    }
+
+    /// "VARA compatible" needs a known VARA version for each band an enabled modem uses.
+    fn check_version(&self) -> Result<()> {
+        if self.version.answer != Some(VersionAnswer::VaraCompatible) {
+            return Ok(());
+        }
+        // A version that is given must be a real one, even if no modem needs it now.
+        for (key, given, list) in [
+            ("vara_hf", &self.version.vara_hf, &VARA_HF_VERSIONS[..]),
+            ("vara_fm", &self.version.vara_fm, &VARA_FM_VERSIONS[..]),
+        ] {
+            if let Some(v) = given.as_deref().filter(|v| !v.is_empty() && !list.contains(v)) {
+                bail!("[version] {key} = {v:?} is not a version the multiplexer knows; use one of: {}", list.join(", "));
+            }
+        }
+        for st in self.all_stations() {
+            for (m, _) in st.modems.iter().filter(|(m, _)| m.kind != ModemType::Vara) {
+                let who = format!("{} modem {}", st.name, m.name);
+                let Some(band) = Self::band_of(m) else {
+                    bail!("{who}: say whether it is an HF or an FM modem (band = \"hf\" or \"fm\"); the VARA compatible version answer needs it");
+                };
+                if self.compatible_version(band).is_none() {
+                    let (name, key) = match band {
+                        Band::Hf => ("VARA HF", "vara_hf"),
+                        Band::Fm => ("VARA FM", "vara_fm"),
+                    };
+                    bail!("pick the {name} version for the VARA compatible answer ([version] {key}); {who} needs it");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The modem's band. The old `[[instance]]` format can't say, and is taken as HF.
+    fn band_of(m: &ModemCfg) -> Option<Band> {
+        m.band.or(m.kind.usual_band())
+    }
+
+    fn compatible_version(&self, band: Band) -> Option<&str> {
+        let v = match band {
+            Band::Hf => &self.version.vara_hf,
+            Band::Fm => &self.version.vara_fm,
+        };
+        v.as_deref().filter(|v| !v.is_empty())
+    }
+
+    fn version_reply(&self, m: &ModemCfg) -> VersionReply {
+        match self.version.answer {
+            None => VersionReply::AsBefore,
+            Some(VersionAnswer::Modem) => VersionReply::Own,
+            Some(VersionAnswer::VaraCompatible) if m.kind == ModemType::Vara => VersionReply::Own,
+            Some(VersionAnswer::VaraCompatible) => {
+                let told = |b| {
+                    let name = if b == Band::Fm { "FM" } else { "HF" };
+                    self.compatible_version(b).map(|v| VersionReply::Compatible(format!("{name} v{v}")))
+                };
+                Self::band_of(m).and_then(told).unwrap_or(VersionReply::Own)
+            }
+        }
     }
 
     fn check_fixups(name: &str, fx: &Fixups) -> Result<()> {
@@ -432,6 +672,11 @@ impl Config {
                 fx.broadcast_mode,
                 crate::modes::list()
             );
+        }
+        // It goes into a command line: one word, nothing that could end the line or add to it.
+        let mode = &fx.data2g_broadcast_mode;
+        if !mode.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '/' | '.' | '_')) {
+            bail!("{name}: data2g_broadcast_mode = {mode:?} is not a Data2G mode name; use one like \"n10-qpsk-r1/5\", or \"\" for off");
         }
         Ok(())
     }
@@ -509,9 +754,12 @@ impl Config {
                 args: String::new(),
                 start_with_mux: false,
                 clear_sound_devices: false,
+                burst_call: false,
                 settings_file: None,
+                band: Some(Band::Hf),
                 fixups: None,
             };
+            let version_replies = vec![self.version_reply(&modem)];
             out.push(Station {
                 name: i.name.clone(),
                 listen_host: i.listen_host.clone(),
@@ -521,6 +769,8 @@ impl Config {
                 modems: vec![(modem, fx)],
                 tx: 0,
                 relisten_guard_secs: None,
+                version_replies,
+                rig: None,
             });
         }
         for st in self.stations.iter().filter(|s| s.enabled) {
@@ -536,6 +786,7 @@ impl Config {
                 .as_ref()
                 .and_then(|n| modems.iter().position(|(m, _)| m.name.eq_ignore_ascii_case(n)))
                 .unwrap_or(0);
+            let version_replies = modems.iter().map(|(m, _)| self.version_reply(m)).collect();
             out.push(Station {
                 name: st.name.clone(),
                 listen_host: st.listen_host.clone(),
@@ -545,15 +796,134 @@ impl Config {
                 modems,
                 tx,
                 relisten_guard_secs: st.relisten_guard_secs,
+                version_replies,
+                rig: st.rig.clone().filter(|r| r.kind != RigType::None),
             });
         }
         out
     }
+
+    /// The traffic log folder: `[log] dir`, a relative one taken from the configuration file's
+    /// folder (not the current folder, which is whatever program started the mux).
+    pub fn log_dir(&self, config_path: &Path) -> PathBuf {
+        if self.log.dir.is_absolute() {
+            return self.log.dir.clone();
+        }
+        let base = std::path::absolute(config_path).unwrap_or_else(|_| config_path.to_path_buf());
+        base.parent().map(|d| d.join(&self.log.dir)).unwrap_or_else(|| self.log.dir.clone())
+    }
+}
+
+/// The environment variable that names the configuration file when `-c` isn't given.
+pub const CONFIG_ENV: &str = "MUX_CONFIG";
+/// The configuration file's name when none is given.
+pub const DEFAULT_FILE: &str = "mux.toml";
+/// The folder in `%APPDATA%` for the configuration when none is given.
+pub const PROFILE_DIR: &str = "modem-mux";
+
+/// Where the configuration file came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigSource {
+    /// `-c FILE`.
+    Arg,
+    /// The `MUX_CONFIG` environment variable.
+    Env,
+    /// `mux.toml` next to `modem-mux.exe`.
+    ExeDir,
+    /// `%APPDATA%\modem-mux\mux.toml` (made by the setup wizard if it isn't there).
+    Profile,
+}
+
+impl ConfigSource {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Arg => "given with -c",
+            Self::Env => "from MUX_CONFIG",
+            Self::ExeDir => "next to modem-mux.exe",
+            Self::Profile => "in your profile folder",
+        }
+    }
+}
+
+/// The configuration file to use, never from the current folder unless given as a relative
+/// name (with `-c` or `MUX_CONFIG`): `-c FILE`, else `MUX_CONFIG`, else `mux.toml` next to the
+/// program if it is there, else `%APPDATA%\modem-mux\mux.toml`. The result is absolute.
+pub fn choose_config_path(
+    arg: Option<&Path>,
+    env: Option<&std::ffi::OsStr>,
+    exe: Option<&Path>,
+    appdata: Option<&Path>,
+) -> (PathBuf, ConfigSource) {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    if let Some(p) = arg {
+        return (abs(p), ConfigSource::Arg);
+    }
+    if let Some(e) = env.filter(|e| !e.to_string_lossy().trim().is_empty()) {
+        let s = e.to_string_lossy();
+        return (abs(Path::new(s.trim().trim_matches('"'))), ConfigSource::Env);
+    }
+    let beside = exe.and_then(Path::parent).filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(DEFAULT_FILE));
+    if let Some(b) = beside.as_ref().filter(|b| b.is_file()) {
+        return (abs(b), ConfigSource::ExeDir);
+    }
+    if let Some(a) = appdata.filter(|a| !a.as_os_str().is_empty()) {
+        return (abs(&a.join(PROFILE_DIR).join(DEFAULT_FILE)), ConfigSource::Profile);
+    }
+    // No %APPDATA% (not Windows, or a stripped environment): next to the program.
+    (abs(&beside.unwrap_or_else(|| PathBuf::from(DEFAULT_FILE))), ConfigSource::ExeDir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mux-cfgpath-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn config_path_order() {
+        let exe_dir = tmp_dir("exe");
+        let exe = exe_dir.join("modem-mux.exe");
+        let appdata = tmp_dir("appdata");
+        let profile = appdata.join(PROFILE_DIR).join(DEFAULT_FILE);
+        // Nothing given and no mux.toml beside the program: the profile folder.
+        let (p, s) = choose_config_path(None, None, Some(&exe), Some(&appdata));
+        assert_eq!((p, s), (profile.clone(), ConfigSource::Profile));
+        // An empty MUX_CONFIG counts as not set.
+        let (_, s) = choose_config_path(None, Some("  ".as_ref()), Some(&exe), Some(&appdata));
+        assert_eq!(s, ConfigSource::Profile);
+        // mux.toml beside the program wins over the profile folder.
+        std::fs::write(exe_dir.join(DEFAULT_FILE), "").unwrap();
+        let (p, s) = choose_config_path(None, None, Some(&exe), Some(&appdata));
+        assert_eq!((p, s), (exe_dir.join(DEFAULT_FILE), ConfigSource::ExeDir));
+        // MUX_CONFIG wins over that (quotes taken off), and -c over everything.
+        let env_file = appdata.join("station.toml");
+        let quoted = format!("\"{}\"", env_file.display());
+        let (p, s) = choose_config_path(None, Some(quoted.as_ref()), Some(&exe), Some(&appdata));
+        assert_eq!((p, s), (env_file.clone(), ConfigSource::Env));
+        let arg = exe_dir.join("other.toml");
+        let (p, s) = choose_config_path(Some(&arg), Some(env_file.as_os_str()), Some(&exe), Some(&appdata));
+        assert_eq!((p, s), (arg, ConfigSource::Arg));
+        // A relative -c is made absolute (from the current folder).
+        let (p, _) = choose_config_path(Some(Path::new("rel.toml")), None, None, None);
+        assert!(p.is_absolute() && p.ends_with("rel.toml"), "{}", p.display());
+        let _ = std::fs::remove_dir_all(&exe_dir);
+        let _ = std::fs::remove_dir_all(&appdata);
+    }
+
+    #[test]
+    fn log_dir_follows_the_config_file() {
+        let mut cfg = Config::setup();
+        let base = std::env::temp_dir().join("cfgdir");
+        assert_eq!(cfg.log_dir(&base.join("mux.toml")), base.join("logs"));
+        let abs = std::env::temp_dir().join("elsewhere");
+        cfg.log.dir = abs.clone();
+        assert_eq!(cfg.log_dir(&base.join("mux.toml")), abs);
+    }
 
     #[test]
     fn example_config_parses() {
@@ -575,6 +945,9 @@ mod tests {
         assert!(!cfg.stations[0].modems[0].clear_sound_devices);
         let cfg: Config = toml::from_str(&format!("{base}clear_sound_devices=true\n")).unwrap();
         assert!(cfg.stations[0].modems[0].clear_sound_devices);
+        assert!(!cfg.stations[0].modems[0].burst_call);
+        let cfg: Config = toml::from_str(&format!("{base}burst_call=true\n")).unwrap();
+        assert!(cfg.stations[0].modems[0].burst_call);
     }
 
     #[test]
@@ -622,6 +995,45 @@ mod tests {
         let cfg: Config = toml::from_str(include_str!("../mux.multi.toml")).unwrap();
         cfg.validate().unwrap();
         assert_eq!(cfg.all_stations().len(), 2);
+    }
+
+    #[test]
+    fn bench_ardop_config_parses() {
+        // Read, not included: the private bench configs aren't in the public copy of the source.
+        let read = |f: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).ok();
+        let Some(text) = read("mux.bench-ardop.toml") else { return };
+        let cfg: Config = toml::from_str(&text).unwrap();
+        cfg.validate().unwrap();
+        let st = cfg.all_stations();
+        let got: Vec<_> = st.iter().map(|s| (s.name.as_str(), s.listen_cmd_port, s.modems[0].0.cmd_port, s.modems[0].0.data_port())).collect();
+        assert_eq!(got, [("N0CALL", 8300, 18900, 18901), ("N1CALL", 8400, 19000, 19001)]);
+        for s in &st {
+            let m = &s.modems[0].0;
+            assert_eq!((s.modems.len(), m.kind, m.kiss_port, m.start_with_mux), (1, ModemType::Ardop, None, false));
+            // ARDOP_Win listens on the port in the arguments.
+            assert_eq!(m.args, format!("TCPIP {} 127.0.0.1", m.cmd_port));
+        }
+        // No modem port of another bench config.
+        let ours: Vec<u16> = st.iter().flat_map(|s| [s.modems[0].0.cmd_port, s.modems[0].0.data_port()]).collect();
+        for text in [
+            "mux.loopback.toml",
+            "mux.multi.toml",
+            "mux.baseline.toml",
+            "mux.baseline-data2g.toml",
+            "mux.baseline-aether.toml",
+            "mux.bench-merc-d2g.toml",
+            "mux.bench-trimode.toml",
+        ]
+        .into_iter()
+        .filter_map(read)
+        {
+            let other: Config = toml::from_str(&text).unwrap();
+            for (m, _) in other.all_stations().iter().flat_map(|s| &s.modems) {
+                for p in [Some(m.cmd_port), Some(m.data_port()), m.kiss_port].into_iter().flatten() {
+                    assert!(!ours.contains(&p), "port {p} is {}'s", m.name);
+                }
+            }
+        }
     }
 
     fn station(extra: &str, modems: &str) -> Result<Config> {
@@ -697,5 +1109,77 @@ enabled=false");
         )
         .unwrap();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn data2g_broadcast_mode_is_one_word_or_empty() {
+        let load = |mode: &str| {
+            let text = format!("[fixups]\ndata2g_broadcast_mode={mode}\n[[instance]]\nname='x'\nlisten_cmd_port=8300\nmodem_cmd_port=18300\n");
+            toml::from_str::<Config>(&text).unwrap()
+        };
+        for good in ["''", "'n10-qpsk-r1/5'", "'qpsk-r1/5'"] {
+            assert!(load(good).validate().is_ok(), "{good}");
+        }
+        for bad in ["' '", "'AUTO n10-qpsk-r1/5'", "'n10-qpsk-r1/5 '", r#""n10-qpsk-r1/5\rABORT""#, r#""n10\u0000""#, "'n10-qpsk-r1/5\u{e9}'"] {
+            assert!(load(bad).validate().is_err(), "{bad}");
+        }
+        assert_eq!(Fixups::default().data2g_broadcast_mode, "n10-qpsk-r1/5");
+    }
+
+    #[test]
+    fn f24_off_in_the_baseline_configs_and_on_in_the_example() {
+        for (file, mode) in [
+            ("mux.baseline.toml", ""),
+            ("mux.baseline-data2g.toml", ""),
+            ("mux.baseline-aether.toml", ""),
+            ("mux.example.toml", "n10-qpsk-r1/5"),
+        ] {
+            let c = Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+            assert_eq!(c.fixups.data2g_broadcast_mode, mode, "{file}");
+        }
+    }
+
+    /// One station, its modems given as `(type, extra lines)`.
+    fn with_version(version: &str, modems: &[(&str, &str)]) -> Result<Config> {
+        let mut t = format!("{version}\n[[station]]\nname = \"N0CALL\"\nlisten_cmd_port = 8300\n");
+        for (i, (kind, extra)) in modems.iter().enumerate() {
+            t += &format!("[[station.modem]]\nname = \"M{i}\"\ntype = \"{kind}\"\ncmd_port = {}\n{extra}\n", 18300 + 100 * i);
+        }
+        let c: Config = toml::from_str(&t)?;
+        c.validate()?;
+        Ok(c)
+    }
+
+    #[test]
+    fn version_answer_needs_a_version_for_each_band() {
+        let refused = |v: &str, m: &[(&str, &str)]| with_version(v, m).unwrap_err().to_string();
+        const COMPAT: &str = "[version]\nanswer = \"vara-compatible\"\n";
+        let all = [("vara", ""), ("mercury", ""), ("generic-vara", "band = \"fm\"")];
+        // None picked, only one of the two, one that doesn't exist, an FM version for HF.
+        assert!(refused(COMPAT, &all).contains("pick the VARA HF version"));
+        assert!(refused(&format!("{COMPAT}vara_hf = \"\""), &all).contains("pick the VARA HF version"));
+        assert!(refused(&format!("{COMPAT}vara_hf = \"4.9.3\""), &all).contains("pick the VARA FM version"));
+        assert!(refused(&format!("{COMPAT}vara_hf = \"4.4.3\""), &all).contains("not a version"));
+        assert!(refused(&format!("{COMPAT}vara_hf = \"4.9.3\"\nvara_fm = \"9.9.9\""), &all).contains("not a version"));
+        // HF or FM must be said when the type doesn't tell.
+        assert!(refused(&format!("{COMPAT}vara_hf = \"4.9.3\""), &[("generic-vara", "")]).contains("HF or an FM"));
+        assert!(with_version("[version]\nanswer = \"other\"", &all).is_err());
+
+        let c = with_version(&format!("{COMPAT}vara_hf = \"4.9.3\"\nvara_fm = \"4.4.3\""), &all).unwrap();
+        let hf = VersionReply::Compatible("HF v4.9.3".into());
+        let fm = VersionReply::Compatible("FM v4.4.3".into());
+        assert_eq!(c.all_stations()[0].version_replies, [VersionReply::Own, hf, fm]);
+        // Only what the enabled modems need: FM alone, VARA alone, a disabled HF modem.
+        with_version(&format!("{COMPAT}vara_fm = \"4.4.3\""), &[("generic-vara", "band = \"fm\""), ("mercury", "enabled = false")]).unwrap();
+        with_version(COMPAT, &[("vara", "")]).unwrap();
+    }
+
+    #[test]
+    fn version_answer_own_or_not_set() {
+        let m = [("mercury", ""), ("generic-vara", "")];
+        let own = with_version("[version]\nanswer = \"modem\"", &m).unwrap();
+        assert_eq!(own.all_stations()[0].version_replies, [VersionReply::Own, VersionReply::Own]);
+        let old = with_version("", &m).unwrap();
+        assert_eq!(old.all_stations()[0].version_replies, [VersionReply::AsBefore, VersionReply::AsBefore]);
     }
 }

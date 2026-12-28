@@ -17,6 +17,11 @@ Problems that also happen without the multiplexer (VarAC, VARA, Mercury or Data2
 belong with those programs' authors. I'm interested in hearing about these, but if a problem turns
 out to be in one of those programs, I may recommend that you open a bug report with its author.
 
+## New modems
+
+Would you like a modem added? [Testing a new modem and submitting it](docs/10-testing-new-modems.md) explains how to
+check that it can work, which tests to run, and what to send.
+
 ## Ideas and feature requests
 
 Welcome as issues. Say what you're trying to do on the air, not only the feature you have in mind.

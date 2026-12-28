@@ -23,7 +23,7 @@ Mercury, VARA and Data2G baselines ([`02`](02-varac-baseline-tests.md) has the f
 | Sound in / out | VM OUT B1 / VM IN 2 | VM OUT B2 / VM IN 1 |
 
 - **Start-up order:** close Elgato; Windows Audio running; Voicemeeter engine restarted; start the mux by
-  double-clicking `Start-Mux.bat` (never from Claude's shell); start Aether (both radios); start both VarACs.
+  double-clicking `Start-Mux-WebUI.bat` (never from Claude's shell); start Aether (both radios); start both VarACs.
   If Windows Audio crashes when the second Aether opens its card, see `utils-sound-card/README.md`.
 - **Noise:** none, unless the test says otherwise. Faders at 0 dB.
 - **Bandwidth:** VarAC's bandwidth is sent to Aether as it is. Note it for each test (500 or 2300 Hz).
@@ -147,6 +147,20 @@ Run in this order. Each step is about 2-5 minutes. P1 = core QSO path, P2 = used
 | 41 | T4 | | | | |
 | 42 | T5 | | | | |
 | 43 | T6 | | | | |
+
+### Again with Aether 0.3.0-beta.28, 2026-12-25
+
+Both stations on beta.28, VarAC V16.1.8, beta4 development builds of the mux. The table above is for beta.18.
+
+| What | Result with beta.28 |
+|---|---|
+| E1, E2, E7 (broadcast, longest broadcast, path finder) | **Passed.** E2 is now two keydowns, 21.7 s and 11.0 s, less than 0.3 s apart (beta.18: one of 32.8 s, over VarAC's 25 s limit) |
+| Calls | **Passed** on Aether and on VARA beside it. VARA stays at `LISTEN OFF` through a long Aether broadcast |
+| `VERSION` (A1, T6) | With **Version answer** set to **VARA compatible**, VarAC reads the answer without an error |
+| D8 (told of a lost link 75 s late), C3 (cancelled call leaves the other station connected) | **Not tried again** |
+| The other tests | Not run again |
+
+So Aether with VarAC stayed "Works, with known issues" in `catalog/validation.json` (until 2026-12-27, when the operator marked it validated; the notes stay).
 
 Earlier result (not part of this run): the first Aether-to-Aether call through the mux, 2026-12-20 02:26 UTC
 with `mux.toml`, passed with a 33 s late connect.

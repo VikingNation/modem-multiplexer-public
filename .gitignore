@@ -20,6 +20,9 @@ captures/
 # TX modem picked on the status page (phase 2), saved next to the config
 *.tx.json
 *.tx.json.tmp
+# phones paired on the Phones page, saved next to the config (hashes of their tokens)
+*.phones.json
+*.phones.json.tmp
 utils-sound-card/NoiseGenerator.settings.json
 utils-sound-card/NoiseGenerator.log.csv
 # the user's own modem catalog changes, and catalog files downloaded by Check for updates (docs/08)
