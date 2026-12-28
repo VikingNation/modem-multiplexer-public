@@ -1,0 +1,75 @@
+# modem-mux configuration: Data2G, Aether and VARA HF on both stations, with the normal fix-ups.
+# Made from mux.baseline-data2g.toml, which is the one for baseline runs (fix-ups off).
+#
+#   Start-Mux-WebUI.bat mux.data2g-aether-vara.toml
+#
+# Started with the mux: N0CALL's Aether and VARA HF, and N1CALL's VARA HF. Open Voicemeeter first.
+# Not started by the mux: Data2G on both stations (Start-Data2G.bat starts them, with
+# data2g-N0CALL-modem-mux.conf and data2g-N1CALL-modem-mux.conf) and N1CALL's Aether (start it
+# from the status page).
+# VarAC connects to 8300/8100 (N0CALL) and 8400/8101 (N1CALL).
+
+[log]
+dir = "logs"
+traffic = true
+level = "info"
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"
+
+# No [fixups] section: the normal ones (the defaults, listed in mux.example.toml) apply.
+
+[[station]]
+name = "N0CALL"
+listen_cmd_port = 8300
+listen_kiss_port = 8100
+
+  [[station.modem]]
+  name = "Data2G"
+  type = "data2g"
+  cmd_port = 18500
+  kiss_port = 18102
+
+  [[station.modem]]
+  name = "Aether"
+  type = "generic-vara"
+  cmd_port = 18400
+  kiss_port = 18101
+  program = 'C:\Users\<you>\AppData\Local\Aether\aether-hf.exe'
+  start_with_mux = true
+
+  [[station.modem]]
+  name = "VARA HF"
+  type = "vara"
+  cmd_port = 18700
+  kiss_port = 18104
+  program = 'C:\VARA-4.9.3\VARA.exe'
+  start_with_mux = true
+
+[[station]]
+name = "N1CALL"
+listen_cmd_port = 8400
+listen_kiss_port = 8101
+
+  [[station.modem]]
+  name = "Data2G"
+  type = "data2g"
+  cmd_port = 18600
+  kiss_port = 18103
+
+  [[station.modem]]
+  name = "Aether"
+  type = "generic-vara"
+  cmd_port = 18300
+  kiss_port = 18100
+  program = 'C:\Users\<you>\AppData\Local\Aether\aether-hf.exe'
+  settings_file = 'C:\Users\<you>\AppData\Roaming\aether-hf\radios\2\station.toml'
+
+  [[station.modem]]
+  name = "VARA HF"
+  type = "vara"
+  cmd_port = 18800
+  kiss_port = 18105
+  program = 'C:\VARA-Instance2\VARA.exe'
+  start_with_mux = true

@@ -29,10 +29,14 @@ Both are built into `modem-mux.exe` (so the mux works with no internet), and pub
 
 - **`id`**: short, lowercase, unique (`a-z`, `0-9`, `-`). It joins the two files, and the user's
   edits to the modem. Never reuse or rename one.
-- **`name`**: what the configuration page and the wizard show.
+- **`name`**: what the configuration page and the wizard show, and what a newly added modem and
+  its TX button are called: keep it short.
+- **`table_name`** (optional, since beta4): a longer name for the Compatibility table on the
+  Modems page only (`ARDOP (to include burst mode)`). Without it the table shows `name`. A mux
+  from before beta4 ignores it.
 - **`driver`**: how the mux talks to the modem and which fix-ups it gets: `vara`, `mercury`,
-  `data2g` or `generic-vara` (any modem with VARA's TCP command, data and KISS interface, no
-  fix-ups). **A modem can be added from the files alone only if one of these drivers fits.** A
+  `data2g`, `ardop` (ARDOP_Win or ardopcf, through the translator in `src/ardop.rs`) or
+  `generic-vara` (any modem with VARA's TCP command, data and KISS interface, no fix-ups). **A modem can be added from the files alone only if one of these drivers fits.** A
   modem that needs fix-ups of its own needs a new driver, which is code.
 - **`exe`**: the program's file names, in order of preference. In each folder searched, the first
   one there is the one found (Mercury: `mercury-ui.exe`, else `mercury.exe`).
@@ -43,9 +47,9 @@ Both are built into `modem-mux.exe` (so the mux works with no internet), and pub
 - **`settings`** (optional): where the modem keeps its own settings, so the configuration page
   can set its ports and callsign to match (below).
 - **`shared`** (optional, default false): one copy of the program serves several callsigns, each
-  with its own settings file (Data2G, with `--config`; Aether 0.3.0 and later, with a radio for
-  each callsign). Scan for modems then lets a second callsign add a program another callsign
-  already has.
+  with its own process and settings: a settings file (Data2G, with `--config`; Aether 0.3.0 and
+  later, with a radio for each callsign) or arguments (ardopcf, with its port). Scan for modems then
+  lets a second callsign add a program another callsign already has.
 
 #### `settings`: the modem's own settings file
 
@@ -91,8 +95,9 @@ Aether's entry, for example:
 - A file that holds another callsign of the configuration is that station's: the page shows
   it, and the write is refused (409), so N1CALL's card can't change N0CALL's Aether.
 - The schema stays 1: an older mux ignores `settings` and `shared`.
-- The Modems page shows the file but has no fields for `settings`; editing a modem there keeps
-  them. To change them, edit `modems.local.json` (or the published file).
+- The Modems page shows the file but has no fields for `settings`, `shared` or `table_name`;
+  editing a modem there keeps them (`table_name` only while `name` is unchanged). To change
+  them, edit `modems.local.json` (or the published file).
 
 ### `validation.json`
 
@@ -113,16 +118,28 @@ Clients: VarAC, SafecomLink, Winlink Express (RMS Express), RMS Trimode, BPQ32, 
 
 | `status` | Shown as | Meaning |
 |---|---|---|
-| `validated` | Validated | Tested with the mux and this client; works |
+| `validated` | Validated | Tested by the author with the mux and this client; works. `notes` may give limits |
 | `issues` | Works, with known issues | Works; `notes` says what doesn't |
 | `not-working` | Doesn't work | Tested; doesn't work with this client yet |
-| `untested` | Not tested | Not tried. **Every pair with no result, and every modem the user added, is this** |
+| `untested` | Not tested | Not tried by the author. **Every pair with no result, and every modem the user added, is this** |
+
+**A result needs a record:** the versions of the modem, the client and the mux, and the date.
+`cargo test` checks it. The exceptions are the results validated on the operator's word, with no
+versions or date: VARA FM with VarAC (2026-12-26); every modem with SafecomLink, and VARA HF and VARA FM
+with Winlink Express (2026-12-27). `cargo test` lists them. Add the details when they are known.
+
+**The list is what the author has tested** (2026-12-27). Others in the community have tested too; their
+feedback isn't in it yet, and the Modems page says so. On the same date Mercury, Data2G and Aether with
+VarAC went from `issues` to `validated`; their notes stay.
 
 ## Which copy is used
 
-**The mux never goes on the internet by itself.** It downloads the two files only when the user
-presses **Check for updates** on the Modems page (from this PC only). Each download is checked
-(it must parse, `schema` must be 1, ids valid) before it is saved next to the configuration file
+The mux downloads these two files **only when the user presses Check for updates** on the About
+page (from this PC only), never by itself. The one thing it does on the internet by itself is look
+for a new version of the mux (`version.asc`, on the same site), shortly after it starts and once a
+day; it downloads and installs nothing. `check = false` under `[updates]` turns that off.
+
+Each download of the two files is checked (it must parse, `schema` must be 1, ids valid) before it is saved next to the configuration file
 as `modems.downloaded.json` / `validation.downloaded.json`.
 
 For each file, the mux uses the downloaded copy or the built-in one, **whichever has the later
@@ -147,7 +164,7 @@ files, so an update never overwrites them:
 ## Where it shows
 
 - **Setup wizard:** "Found on this PC" searches with the catalog (`find_programs`). Modems with the
-  `vara`, `mercury` and `data2g` drivers fill the wizard's three cards, as before. (Adding
+  `vara`, `mercury`, `data2g` and `ardop` drivers fill the wizard's own cards (ARDOP: ARDOP_Win only). (Adding
   `generic-vara` modems from the wizard is a later step: today they are added on the configuration
   page, which sets their ports in the modem when the catalog has `settings` for it.)
 - **Configuration page:**
@@ -164,7 +181,8 @@ files, so an update never overwrites them:
     "Auto". `mux.toml` still stores only the driver (`type = "vara"`), so the menu shows the
     catalog modem whose program name matches the modem's program (else the first with that
     driver); picking VARA FM for a VARA modem with no program isn't remembered after a reload.
-  - A **compatibility line** on each modem card whose program is a catalog modem's.
+  - A **compatibility line** on each modem card whose program is a catalog modem's. A program
+    that isn't (ardopcf with the type ARDOP) gets none.
   - **Set *modem*'s ports and callsign…** on each card whose catalog modem has `settings`
     (`POST /api/config/modem-settings`): it lists what would change in the modem's file (setting,
     now, new) to match the card's ports and the callsign, then **Write these** writes it. It uses
@@ -176,8 +194,8 @@ files, so an update never overwrites them:
     as for the other modems. The setup wizard no longer writes them.
 - **Modems page** (`/modems`, a link on the status, configuration and About pages): the
   compatibility table (every modem against every client, with versions and notes), the catalog
-  with Edit, Add, Remove and Reset, which copy of each file is in use and its date, and
-  **Check for updates**.
+  with Edit, Add, Remove and Reset, and which copy of each file is in use and its date
+  (**Check for updates** is on the About page). The Compatibility section can be closed; the browser remembers it.
 
 ## Publishing (K3JSJ)
 
@@ -194,12 +212,28 @@ address, for example `http://127.0.0.1:8765/` from `python -m http.server`.
 ## Modems waiting for a driver
 
 Requested, but not in the catalog yet: they don't speak VARA's TCP interface, so none of the
-drivers fits, and `generic-vara` would send them commands they don't understand. On hold until
-K3JSJ decides to build the driver.
+drivers fits, and `generic-vara` would send them commands they don't understand. None at the
+moment.
 
-| Modem | Program | Why it needs its own driver | Noted |
-|---|---|---|---|
-| **ARDOP** (ARDOP_Win, as installed with Winlink Express) | `ARDOP_Win.exe`, in `C:\RMS Express` on the bench PC (Winlink Express's folder; settings in `ARDOP_Win TNC.ini` beside it) | ARDOP's host interface (command port 8515, data port 8516 by default) is ARDOP's own: `ARQCALL` / `ARQBW` / `LISTEN` instead of VARA's `CONNECT`, and data-port frames with a length prefix and a type (`ARQ`, `FEC`). The mux would have to translate VarAC's VARA commands to ARDOP's and back: a new `ardop` driver, then bench tests with two ARDOP instances | 2026-12-18 |
+**ARDOP** (noted 2026-12-18) got its own `ardop` driver in beta4 (`src/ardop.rs`): it
+translates VarAC's VARA commands to ARDOP's host interface and back, frames the data port, and
+sends CQs, beacons and broadcasts in the mux's own format (`src/ardop_fec.rs`). The catalog has one
+ARDOP, `ardop-win` (`ARDOP_Win.exe`, with its `ARDOP_Win TNC.ini` for **Set its ports**). In
+`validation.json`:
+
+- **With VarAC: validated** (ARDOP_Win 1.9.5.621, 2026-12-26). Only stations running this mux, beta4 or
+  later, with ARDOP see its CQs, beacons and broadcasts. With VARA HF beside ARDOP,
+  VARA answers again 3 s after each. Not tested yet: weak signals.
+- **With SafecomLink: validated** (2026-12-27, on the operator's word).
+
+**ardopcf** isn't in the catalog (decided 2026-12-26), as it hasn't been tested. The `ardop` driver still takes it: on the
+configuration page choose the type ARDOP and pick `ardopcf.exe` with **Browse**, with its port in
+Arguments. Or add it on the Modems page with the ARDOP driver, and Scan for modems finds it.
+An `ardopcf` entry in a user's `modems.local.json` keeps working, as the user's own modem.
+
+**An older mux can't read a catalog with an `ardop` modem:** the driver is unknown to it, so
+the whole downloaded file fails its checks and the built-in catalog stays in use (the Modems
+page says why). Don't upload this catalog to downloads.k3jsj.net until beta4 is released.
 
 When a driver is built, add the modem to `catalog/modems.json` with that driver, and to the
 driver list in `src/config.rs` (`ModemType`).

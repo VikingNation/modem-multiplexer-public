@@ -16,11 +16,12 @@ pub fn unix_now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// What the web pages ask of a station. `by`: who asked, for the traffic log.
 #[derive(Debug, Clone)]
 pub enum Control {
-    ForceDisconnect,
+    ForceDisconnect { by: String },
     /// Make this modem (by name) the TX modem; waits for the end of a session.
-    SetTxModem(String),
+    SetTxModem { modem: String, by: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -122,6 +123,15 @@ pub struct InstanceStatus {
     pub version: Option<String>,
     /// Unix time of the last bytes from Mercury's command port.
     pub modem_last_rx: Option<f64>,
+    /// The radio, if one is set up (`rig::run` keeps it up to date).
+    pub rig: Option<crate::rig::RigStatus>,
+}
+
+impl InstanceStatus {
+    /// `core.ptt` is only the modem in use; another one may be answering a call.
+    fn keyed(&self) -> bool {
+        self.core.ptt || self.core.modems.iter().any(|m| m.ptt)
+    }
 }
 
 struct Inner {
@@ -162,6 +172,26 @@ impl Hub {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The radio's latest reading, for the status page.
+    pub fn set_rig(&self, station: &str, rig: crate::rig::RigStatus) {
+        if let Some(s) = self.lock().instances.get_mut(station) {
+            s.rig = Some(rig);
+        }
+    }
+
+    /// Whether any modem of this callsign, or of another one on the same radio, is transmitting now.
+    pub fn transmitting(&self, station: &str) -> bool {
+        let g = self.lock();
+        let at = |s: &InstanceStatus| s.rig.as_ref().map(|r| r.at.clone());
+        let radio = g.instances.get(station).and_then(at);
+        g.instances.values().any(|s| s.keyed() && (s.name == station || (radio.is_some() && at(s) == radio)))
+    }
+
+    /// Whether any callsign is transmitting now.
+    pub fn any_transmitting(&self) -> bool {
+        self.lock().instances.values().any(InstanceStatus::keyed)
     }
 
     pub fn register(
@@ -228,6 +258,10 @@ impl Hub {
         let g = self.lock();
         let m = g.instances.get(station)?.core.modems.iter().find(|m| m.name == modem)?;
         Some((m.connected, m.version.clone()))
+    }
+
+    pub fn has_modem(&self, station: &str, modem: &str) -> bool {
+        self.lock().instances.get(station).is_some_and(|s| s.core.modems.iter().any(|m| m.name.eq_ignore_ascii_case(modem)))
     }
 
     /// Returns false if there is no such instance.

@@ -1,6 +1,6 @@
 [package]
 name = "modem-multiplexer"
-version = "0.1.0-beta3"
+version = "0.1.0-beta4"
 edition = "2021"
 description = "TCP multiplexer that lets VarAC use several HF modems (VARA, Mercury, Data2G) at once through VARA's interface"
 license = "MIT"
@@ -14,8 +14,12 @@ path = "src/main.rs"
 anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
+getrandom = "0.4"
+pgp = { version = "0.21", default-features = false }
+qrcodegen = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }
 toml = "0.8"
 toml_edit = "0.22"
@@ -23,8 +27,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
+[dev-dependencies]
+rand = "0.8"
+tower = { version = "0.5", features = ["util"] }
+
 [profile.release]
 strip = true
 
 [build-dependencies]
+embed-resource = "3" # the program's icon
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

@@ -16,10 +16,14 @@ $Folders = @(
     'C:\VARA_v4.9.1 - Instance 2',
     'C:\VARA-4.9.2',
     'C:\VARA-4.9.2-Instance2',
+    'C:\VARA-4.9.3',
+    'C:\VARA-4.9.3-20261130',
     'C:\VARA FM',
     'C:\VARA FM (4.4.1)',
     'C:\VARA FM (4.4.1) - Instance 2',
-    'C:\VARA FM - Instance2'
+    'C:\VARA FM - Instance2',
+    'C:\VARA FM - N0CALL (4.4.3)',
+    'C:\VARA FM - N1CALL (4.4.3)'
 )
 
 $IniNames = @('VARA.ini', 'VARAFM.ini')

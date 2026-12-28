@@ -1,18 +1,21 @@
 # modem-multiplexer
 
+![Modem Multiplexer logo](docs/images/logo.png)
+
 The modem multiplexer lets all your modems run at once and receive traffic. This allows seamless integration of multiple modems with VarAC.
 
-This application is a TCP multiplexer that sits between VarAC and HF/FM modems and monitors all of them. It lets you pick your default transmit modem, and its web-based user interface lets you switch between the modems you want to transmit on. The multiplexer also makes each modem's TNC/KISS implementation compatible with VARA's TNC/KISS implementation.
+This application is a TCP multiplexer that sits between VarAC and HF/FM modems and monitors all of them. It lets you pick your default transmit modem, and its web-based user interface lets you switch between the modems you want to transmit on. The multiplexer also makes each modem's TNC/KISS implementation compatible with VARA's TNC/KISS implementation. ARDOP, which has a host interface of its own, goes through a translator (`src/ardop.rs`): new in beta4, tested with ARDOP_Win and VarAC (ardopcf can be added by hand, but hasn't been tested). Its CQs, beacons and broadcasts are seen only by stations running this multiplexer with ARDOP.
 
 
 **Setting it up and using it: see the [user guide](docs/06-user-guide.md).** It covers the setup wizard, VarAC and modem settings, the status and configuration pages, and troubleshooting. `cargo build --release` also makes it as a PDF for distribution: `target\release\modem-mux-user-guide.pdf`.
 The design and the reasons for each fix-up are in [`docs/01-mercury-varac-fixups.md`](docs/01-mercury-varac-fixups.md).
 The test evidence is in [`mercury-issues.md`](mercury-issues.md), and for Data2G in [`docs/07-data2g-baseline-summary.md`](docs/07-data2g-baseline-summary.md).
+To test a new modem and submit it, see [`docs/10-testing-new-modems.md`](docs/10-testing-new-modems.md).
 
 ```
                  VarAC   :8300 cmd / :8301 data / :8100 KISS   (talks to the mux as if it were VARA)
                    |
-               modem-mux   (Trimode listening; fix-ups F1-F23; traffic log)
+               modem-mux   (Trimode listening; fix-ups F1-F24; traffic log)
                    |        status and configuration pages: http://127.0.0.1:8088
        +-----------+-----------+
        |           |           |
@@ -70,6 +73,7 @@ Data2G (1.0.0-beta1) speaks VARA's interface well: data and files arrived byte-e
 | F21 | Data2G sends no `BITRATE`, so VarAC shows no speed, and sends `MODE <name>` lines VARA never sends (G3, G4). Each `MODE` line becomes `BITRATE (n)  r bps TX/RX`, from Data2G's mode table (level 1-21 at 500 Hz, nominal rate 25-1953 bps); ACK modes' lines are dropped. `data2g_bitrate` | on |
 | F22 | VarAC reads only VARA's own version wording (`VERSION VARA HF v4.9.3`). Data2G's `VERSION Data2G 1.0.0-beta1` gave "Failed to read VARA version: Index was outside the bounds of the array" at every start, still with a `v` added; Mercury's `VARA version 4.9.0 registered` is ignored. Both are told to VarAC as `VERSION VARA HF v4.9.3`; the status page and the log keep the modem's own words. `version_to_app` | `VERSION VARA HF v4.9.3` |
 | F23 | Data2G sends no `SN`, so VarAC has no signal reports, ping gets no answer and Pathfinder says `R+00` (G2). Data2G does measure each burst's SNR and reports it as `REF id end offset snr` once a client has sent a `HAND` command: the mux sends `HAND CANCEL` (does nothing, always `OK`), keeps the `REF` lines from VarAC and gives it `SN snr` where VARA would: with each frame heard in a session, and before `CQFRAME`, `PENDING`, `CONNECTED` and KISS frames. `data2g_snr` | on |
+| F24 | Data2G sends KISS broadcasts in `qpsk-r1/5`, 1200 Hz wide, even when VarAC is set to 500 Hz. The mux sends `BCAST MODE 0 n10-qpsk-r1/5` (500 Hz) each time it connects to Data2G, and keeps the `BCAST` lines Data2G then sends from VarAC. Bench-tested 2026-12-23. `data2g_broadcast_mode` | `n10-qpsk-r1/5` |
 
 **Not fixed: no signal reports.** Data2G never sends `SN`, the SNR line VarAC builds its reports from (G2), so QSOs carry no `<R+nn>`, ping gets no reply (disconnect by hand), and a Pathfinder reply says `R+00`. The fix is for Data2G to send `SN`; an estimated `SN` in the mux (M1) is possible but not built.
 
@@ -80,14 +84,14 @@ The KISS port and every other command line pass through byte for byte. F6 (BUSY)
 The full steps are in the [user guide](docs/06-user-guide.md) (sections 2-5). In short:
 
 1. **Build:** `cargo build --release` (Rust from https://rustup.rs). The program is `target\release\modem-mux.exe`.
-2. **Start the mux with a configuration file:** double-click `Start-Mux.bat` (it lists the `.toml` files and asks which one), or `target\release\modem-mux.exe -c mux.toml`. **If the file doesn't exist, the setup wizard opens in the browser** (http://127.0.0.1:8088/wizard). For each callsign you pick the modems (VARA, Mercury, Data2G) and their programs; the wizard chooses free ports, writes them into each modem's own settings (`VARA.ini`, `mercury.ini`, a Data2G settings file per callsign), saves the configuration with a backup, and restarts the mux.
+2. **Start the mux with a configuration file:** double-click `Start-Mux-WebUI.bat` (pages in the web browser) or `Start-Mux-GUI.bat` (pages in the companion app's window); both use `%APPDATA%\modem-mux\mux.toml` unless you give another file. Or run `target\release\modem-mux.exe -c mux.toml`. Without `-c` the mux uses `MUX_CONFIG`, else `mux.toml` next to `modem-mux.exe` if it is there, else `%APPDATA%\modem-mux\mux.toml`, never the current folder; a relative `[log] dir` is taken from the configuration file's folder (user guide section 3). **If the file doesn't exist, the setup wizard opens** (http://127.0.0.1:8088/wizard). For each callsign you pick the modems (VARA, Mercury, Data2G) and their programs; the wizard chooses free ports, writes them into each modem's own settings (`VARA.ini`, `mercury.ini`, a Data2G settings file per callsign), saves the configuration with a backup, and restarts the mux.
 3. **VarAC:** point its VARA settings at the mux: 127.0.0.1, the command and KISS ports the wizard shows (normally VarAC's usual 8300 and 8100, so nothing changes). Turn off VarAC starting VARA itself.
 4. **Modems:** rig control and PTT off in every modem (VarAC keys the radio through FLRIG); all modems on the same radio sound device. One copy of each modem program per callsign.
    - **Data2G:** start it with `Start-Data2G.bat <config>` (or tick "Start it with the mux"), so it gets the callsign's settings file and ports. If Data2G hangs at start-up on a saved sound device (seen with VB-Audio loopback), set `clear_sound_devices = true` on its modem (or tick "Clear sound devices before start") and the devices are taken out of its settings file before each start: pick them in the Data2G window. Off by default.
    - **Mercury:** `Start-Mercury.bat` clears its saved sound devices for the same reason. Don't let the mux start Mercury yet (see the note below).
 5. **Open the status page,** http://127.0.0.1:8088: pick each station's TX modem (calls, CQs, beacons, broadcasts); every modem with "Listen for calls" answers calls (Trimode). Settings can be changed later on the configuration page (http://127.0.0.1:8088/config); saving keeps comments and a dated backup, and takes effect when the mux restarts.
 
-> **Starting the modems from the mux needs more work** (bench test, 2026-12-12). "Start with the mux" (`start_with_mux = true`) and the status page's **Start** button start the programs, but the mux doesn't clear Mercury's saved sound devices first, as `Start-Mercury.bat` does: `mercury.ini` is in Program Files, which the mux can't change without administrator rights. On the bench, Mercury started with its devices still saved crashed Windows Audio, and every modem lost its sound. Until this is fixed, **start Mercury with `Start-Mercury.bat`** and leave `start_with_mux = false` for Mercury. Data2G can be started from the mux, as long as Windows Audio is running.
+> **Starting the modems from the mux needs more work** (bench test, 2026-12-12). "Start with the mux" (`start_with_mux = true`) and the status page's **Start** button start the programs, but the mux doesn't clear Mercury's saved sound devices first, as `Start-Mercury.bat` does: `mercury.ini` is in Program Files, which the mux can't change without administrator rights. On the bench, which uses VB-Audio loopback devices (Voicemeeter), Mercury started with its devices still saved crashed Windows Audio, and every modem lost its sound. The crashes were since resolved by updating to the latest VB-Audio version and turning off Windows' audio enhancements for its devices; that the mux can now start Mercury safely isn't confirmed yet. Until it is, **start Mercury with `Start-Mercury.bat`** and leave `start_with_mux = false` for Mercury. Data2G can be started from the mux, as long as Windows Audio is running.
 
 ```
 target\release\modem-mux.exe -c mux.toml          # run
@@ -162,13 +166,21 @@ While the mux runs, open **http://127.0.0.1:8088** (set in `[web]`; `enabled = f
   - counters for each fix-up; the data-loss, possible-loss, leaked-data and watchdog counters turn orange when above zero
 - **Force disconnect** (click twice to confirm). The first use sends `DISCONNECT` to the session modem. Used again while the modem is still disconnecting, it closes the session at once and tells VarAC `DISCONNECTED`, like the watchdog.
 - **Event log:** newest first, with a filter by callsign. Warnings are highlighted; "Warnings only" hides the rest; "Show detail" adds the routine fix-ups.
-- **About** at the top: what the program is for, a **User guide** link that opens [`docs/user-guide.pdf`](docs/user-guide.pdf) in a new tab (`GET /user-guide.pdf`), the GitHub **Source** link, and ARSFI's request to test experimental modems peer-to-peer, away from Winlink RMS gateways and the ACDS sub-bands (47 CFR § 97.221(b)), and buttons that display [`DISCLAIMER.txt`](DISCLAIMER.txt), [`LICENSE`](LICENSE) and [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt), read from disk each time (`GET /api/about/disclaimer`, `/license`, `/notices`).
+- **Support App** at the top: a note with a link for supporting the developer.
+- **About** at the top: the version, what the program is for, the proposed band plan (**Show Band Plan**), a **User guide** link that opens [`docs/user-guide.pdf`](docs/user-guide.pdf) in a new tab (`GET /user-guide.pdf`), the GitHub **Source** link, and ARSFI's request (**A message from ARSFi**) to test experimental modems peer-to-peer, away from Winlink RMS gateways and the ACDS sub-bands (47 CFR § 97.221(b)), and buttons that display [`DISCLAIMER.txt`](DISCLAIMER.txt), [`LICENSE`](LICENSE) and [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt), read from disk each time (`GET /api/about/disclaimer`, `/license`, `/notices`).
 - **Restart** and **Shut down** at the top. Shut down can also close every modem program (each is asked to close, so it saves its settings).
-- **Configuration** (http://127.0.0.1:8088/config): the page port and colour scheme (System, Light, Dark, Night), and each callsign's stations and modems, with Test connection and Browse. Saving keeps the file's comments and makes a dated backup; changes take effect when the mux restarts. **Setup wizard** at the top adds a callsign.
+- **Configuration** (http://127.0.0.1:8088/config): the page port, and each callsign's stations and modems, with Test connection and Browse. Saving keeps the file's comments and makes a dated backup; changes take effect when the mux restarts. **Setup wizard** at the top adds a callsign.
+- **Colour scheme** (System, Light, Dark, Night): at the right end of the menu bar on every page. A phone or another PC keeps its own; the choice on the mux's PC is what new devices start with.
 
-The pages have no external files and work offline. They only answer on 127.0.0.1 by default. They check the `Host` header, and every button needs a header that other web pages can't send, so another site open in the browser can't use them. To see the status page from another PC, set `listen = "0.0.0.0:8088"`; anyone on the LAN could then use its buttons. The configuration page only works on the PC running the mux.
+The pages have no external files and work offline. They only answer on 127.0.0.1 by default. They check the `Host` header, every button needs a header that other web pages can't send, and no other site can show them in a frame, so another site open in the browser can't use them.
 
-API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?after=<seq>`, `POST /api/instances/<station>/disconnect`, `POST /api/instances/<station>/tx/<modem>`, `POST /api/instances/<station>/modems/<modem>/start`, `POST /api/restart`, `POST /api/shutdown`.
+**A phone, a tablet or another PC has to be paired first; until then it gets only the pairing page.** Press **Show QR code** on the **Phones/Tablets** page (mux PC only) and scan it. A paired device sees the status and the events, without file paths, and can change the TX modem and Force disconnect. Two switches on the configuration page allow paired devices **on the home network** (on by default) and **over Tailscale** (off by default). They take effect at once, and the address opens only while a device is paired or being added. A network address in `[web] listen` still works and is always open. The mux PC itself keeps using http://127.0.0.1:8088. Start, Restart, Shut down and the configuration work only on the PC running the mux, opened at 127.0.0.1. Reach the mux from a phone over Tailscale, and never open its port to the internet. To open the pages by a name, list it: `allowed_hosts = ["shack-pc"]`.
+
+- **The home network connection isn't encrypted:** someone on the same network could read it and copy a phone's access. Tailscale encrypts it.
+- **If a phone can't connect,** Windows Firewall may be blocking `modem-mux.exe`. The mux doesn't change firewall rules.
+- **Never tunnel or forward the local port** (SSH forwarding, a reverse proxy, a tunnel service, router port forwarding). Visitors would seem to be on this PC. The mux refuses control to requests that say they came through a proxy, but not every proxy says so.
+
+API (`POST` works only from this PC and needs the header `X-Mux: 1`): `GET /api/hello`, `GET /api/status`, `GET /api/events?after=<seq>`, `POST /api/instances/<station>/disconnect`, `POST /api/instances/<station>/tx/<modem>`, `POST /api/instances/<station>/modems/<modem>/start`, `POST /api/restart`, `POST /api/shutdown`.
 
 ## Logs
 
@@ -185,7 +197,7 @@ API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?af
 | `src/modes.rs` | F14 Mercury mode table and KISS frame length check |
 | `src/catalog.rs` | The modem catalog and validation list (docs/08): reads and checks `catalog/*.json`, merges the user's `modems.local.json`, finds modem programs, Check for updates |
 | `src/modemsettings.rs` | Writes a catalog modem's own settings file (its ports and callsign, from the catalog's `settings`), for the configuration page's "Set its ports and callsign" |
-| `src/bandplan.rs` | The Band plan page: the 40 m / 20 m frequency plan's tables, from `docs/modem-mux-frequency-plan.txt` |
+| `src/bandplan.rs` | The band plan on the About page: the 40 m / 20 m frequency plan's tables, from `docs/modem-mux-frequency-plan.txt` |
 | `src/about_files.rs` | Finds and checks `DISCLAIMER.txt`, `LICENSE` and `THIRD-PARTY-NOTICES.txt` for the About page |
 | `utils-release/make-release.ps1` | Builds the release zip (`dist\modem-mux-<version>.zip`) from a fixed list of files, after checking the tree, the tests and the build |
 | `utils-docs/make-user-guide-pdf.py` | Writes `docs/user-guide.pdf` (the About page's User guide link) from `docs/06-user-guide.md`: run it after editing the guide |
@@ -195,6 +207,10 @@ API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?af
 | `src/traffic.rs` | JSONL traffic log |
 | `src/hub.rs` | Shared status, counters and event ring for the web page |
 | `src/web.rs` | HTTP server (axum) for the status page and API |
+| `src/webguard.rs` | Who may do what on the pages: the `Host` check, this PC, a paired phone or only the pairing page, the security headers, and what phones aren't shown |
+| `src/pairing.rs` | Phones paired for control: one-time codes, their keys, the QR code, which address a phone can use |
+| `src/networks.rs` | The home network and Tailscale switches: finds, opens and closes this PC's address on each |
+| `src/ui/mux.css`, `shared.js`, `nav.html`, `foot.html` | The style, script, navigation and footer every page shares |
 | `src/ui/index.html` | The status page, compiled into the exe |
 | `src/config.rs` | TOML config |
 
@@ -202,6 +218,6 @@ API (buttons need the header `X-Mux: 1`): `GET /api/status`, `GET /api/events?af
 
 ## Licence
 
-MIT License, copyright (c) 2026 Jason Johnson, K3JSJ: see [`LICENSE`](LICENSE). Use of the program is also subject to [`DISCLAIMER.txt`](DISCLAIMER.txt). The open-source libraries built into it, and their licences and copyright notices, are listed in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) (99 libraries, all under permissive licences: MIT, Apache-2.0, BSD-3-Clause, Unicode-3.0, Unlicense, BSL-1.0, CDLA-Permissive-2.0).
+MIT License, copyright (c) 2026 Jason Johnson, K3JSJ: see [`LICENSE`](LICENSE). Use of the program is also subject to [`DISCLAIMER.txt`](DISCLAIMER.txt). The open-source libraries built into it, and their licences and copyright notices, are listed in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) (223 libraries, all under permissive licences: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-3.0, Unlicense, BSL-1.0, CDLA-Permissive-2.0).
 
 The Modem Multiplexer was developed with the help of AI coding tools, under the author's direction, and reviewed and tested on a two-station bench (see `DISCLAIMER.txt`, section 6).

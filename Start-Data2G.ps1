@@ -19,15 +19,18 @@
          and Mercury's are in theirs. A modem with no arguments gets them made up the same way
          (settings file beside Data2G's data2g.conf: next to the program if one is there, else
          %LOCALAPPDATA%\Data2G). It warns if the file's ports aren't the configuration's.
+         It adds --kiss-bw 500, so broadcasts stay within 500 Hz, unless the arguments have
+         --kiss-bw or --broadcast-mode already, the settings file saves a broadcast mode, or
+         data2g_broadcast_mode (in the configuration's [fixups] or the modem's) is "" or a wider mode.
 
     Before starting anything it checks the Windows Audio service and, if it is stopped, starts
     it (one UAC prompt): a Data2G started without the sound system hangs (Not Responding, no
     window, no answer on its ports) and has to be ended and started again.
 
 .PARAMETER Config
-    The mux configuration file. Without it, the script asks (Enter: mux.toml), listing the
-    configurations in this script's folder that have a Data2G. A relative name is taken from
-    this script's folder.
+    The mux configuration file (a name without a folder: this script's folder, else
+    %APPDATA%\modem-mux). Without it, the script asks (Enter: mux.toml), listing the
+    configurations in this script's folder and the profile folder that have a Data2G.
 
 .PARAMETER Station
     Only these callsigns (the [[station]] names). Default: every station with a Data2G.
@@ -76,6 +79,7 @@ function Get-Data2GModems([string] $file) {
     $stationName = $null
     $m = $null
     $section = ''
+    $broadcast = 'n10-qpsk-r1/5' # the mux's default
     foreach ($line in Get-Content -LiteralPath $file) {
         $t = $line.Trim()
         if ($t -eq '' -or $t.StartsWith('#')) { continue }
@@ -83,16 +87,22 @@ function Get-Data2GModems([string] $file) {
         if ($t -match '^\[\[\s*station\.modem\s*\]\]') {
             $section = 'modem'
             $m = [ordered]@{ station = $stationName; name = ''; type = ''; host = '127.0.0.1'; enabled = 'true'
-                             cmd_port = ''; kiss_port = ''; program = ''; args = ''; clear_sound_devices = 'false' }
+                             cmd_port = ''; kiss_port = ''; program = ''; args = ''; clear_sound_devices = 'false'; broadcast = $null; narrow = $false }
             $modems += $m
             continue
         }
+        if ($t -match '^\[\s*fixups\s*\]') { $section = 'fixups'; $m = $null; continue }
+        if ($m -and $t -match '^\[\s*station\.modem\.fixups\s*\]') { $section = 'modemfixups'; continue }
         if ($t.StartsWith('[')) { $section = ''; $m = $null; continue }
         if ($t -notmatch '^([A-Za-z0-9_]+)\s*=\s*(.*)$') { continue }
         $key = $Matches[1]; $val = ConvertFrom-TomlValue $Matches[2]
         if ($section -eq 'station' -and $key -eq 'name') { $stationName = $val }
+        elseif ($section -eq 'fixups' -and $key -eq 'data2g_broadcast_mode') { $broadcast = $val }
+        elseif ($section -eq 'modemfixups' -and $key -eq 'data2g_broadcast_mode') { $m.broadcast = $val }
         elseif ($section -eq 'modem' -and $m.Contains($key)) { $m[$key] = $val }
     }
+    # n4 and n10 modes are the ones within 500 Hz (200 and 500 Hz wide).
+    foreach ($x in $modems) { $x.narrow = $(if ($null -ne $x.broadcast) { $x.broadcast } else { $broadcast }) -match '^n(4|10)-' }
     $modems | Where-Object { $_.type -eq 'data2g' -and $_.enabled -ne 'false' }
 }
 
@@ -122,22 +132,32 @@ function Remove-AudioDevices([string] $file) {
 
 # --- Which configuration file? ---
 
+# Configuration files live in this script's folder or in the profile folder (%APPDATA%\modem-mux).
+$profileDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'modem-mux' } else { $here }
+$dirs = @($here, $profileDir) | Select-Object -Unique
+
 if (-not $Config) {
-    $files = @(Get-ChildItem -LiteralPath $here -Filter *.toml -File | Sort-Object Name |
-        Where-Object { Select-String -LiteralPath $_.FullName -Quiet -Pattern '^\s*type\s*=\s*"data2g"' })
-    if ($files) {
-        Write-Host "Configurations with Data2G in ${here}:"
-        for ($i = 0; $i -lt $files.Count; $i++) { Write-Host ("  {0}. {1}" -f ($i + 1), $files[$i].Name) }
+    $files = @()
+    foreach ($d in $dirs | Where-Object { Test-Path -LiteralPath $_ -PathType Container }) {
+        $found = @(Get-ChildItem -LiteralPath $d -Filter *.toml -File | Sort-Object Name |
+            Where-Object { Select-String -LiteralPath $_.FullName -Quiet -Pattern '^\s*type\s*=\s*"data2g"' })
+        if ($found) {
+            Write-Host "Configurations with Data2G in ${d}:"
+            foreach ($f in $found) { $files += $f; Write-Host ("  {0}. {1}" -f $files.Count, $f.Name) }
+        }
     }
     $answer = (Read-Host 'Configuration file (a number, a file name, or Enter for mux.toml)').Trim().Trim('"')
     if (-not $answer) { $Config = 'mux.toml' }
-    elseif ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $files.Count) { $Config = $files[[int]$answer - 1].Name }
+    elseif ($answer -match '^\d+$' -and [int]$answer -ge 1 -and [int]$answer -le $files.Count) { $Config = $files[[int]$answer - 1].FullName }
     else {
         $Config = $answer
         if (-not [IO.Path]::GetExtension($Config)) { $Config += '.toml' }
     }
 }
-if (-not [IO.Path]::IsPathRooted($Config)) { $Config = Join-Path $here $Config }
+# A name without a folder: this script's folder if it is there, else the profile folder.
+if (-not [IO.Path]::IsPathRooted($Config)) {
+    $Config = @($dirs | ForEach-Object { Join-Path $_ $Config } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }) + @(Join-Path $profileDir $Config) | Select-Object -First 1
+}
 if (-not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw "$Config is not there." }
 
 $modems = @(Get-Data2GModems $Config)
@@ -186,6 +206,10 @@ foreach ($m in $modems) {
         if ($m.cmd_port -and $argLine -notmatch '--command-port') { $argLine += " --command-port $($m.cmd_port)" }
         if ($m.kiss_port -and $argLine -notmatch '--kiss-port') { $argLine += " --kiss-port $($m.kiss_port)" }
     }
+
+    # Broadcasts within 500 Hz (F24). A saved broadcast mode wider than --kiss-bw stops Data2G's modem starting.
+    $savedMode = (Test-Path -LiteralPath $conf) -and ((Get-Content -LiteralPath $conf -Raw) -match '(?m)^\s*broadcast_mode\s*=[ \t]*[^\s]')
+    if ($m.narrow -and -not $savedMode -and $argLine -notmatch '--(kiss-bw|broadcast-mode)\b') { $argLine += ' --kiss-bw 500' }
 
     if ($m.cmd_port -and (Test-Port '127.0.0.1' ([int]$m.cmd_port))) {
         Write-Warning "${who}: something already answers on its command port $($m.cmd_port), so it is running. Not started."

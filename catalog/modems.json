@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-19",
+  "updated": "2026-12-26",
   "default_search": [
     "%SystemDrive%\\*",
     "%ProgramFiles%\\*",
@@ -38,6 +38,11 @@
         { "key": ["host", "bind"], "value": "127.0.0.1:{cmd}" },
         { "key": ["kiss", "enabled"], "value": true, "when": "kiss" },
         { "key": ["kiss", "bind"], "value": "127.0.0.1:{kiss}" }
+      ] } },
+    { "id": "ardop-win", "name": "ARDOP", "table_name": "ARDOP (to include burst mode)", "driver": "ardop", "exe": ["ARDOP_Win.exe"], "search": [],
+      "homepage": "https://winlink.org/",
+      "settings": { "file": "ARDOP_Win TNC.ini", "format": "ini", "values": [
+        { "key": ["ARDOP_Win TNC", "TCPIP Port"], "value": "{cmd}" }
       ] } }
   ]
 }

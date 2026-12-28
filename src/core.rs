@@ -9,13 +9,14 @@
 //! (docs/05-multi-modem-plan.md, phase 1) the TX modem carries calls, CQs and broadcasts and
 //! listens; the others are kept at `LISTEN OFF` and only their `BUSY` and `PTT` reach VarAC.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::config::Fixups;
-use crate::modes;
+use crate::modes::{self, KissFrame, KissSplitter};
 
 mod link;
 use link::Link;
@@ -124,10 +125,14 @@ pub enum Event {
     /// F7 (Mercury's BITRATE) or F21 (Data2G's MODE lines): `fix` names which.
     BitrateRewritten { fix: &'static str, from: String, to: String },
     Version(String),
-    /// F22: Data2G's or Mercury's `VERSION` answer, sent to VarAC in VARA's wording.
+    /// F22 or `[version]`: a modem's `VERSION` answer, sent to VarAC in other words.
     VersionRewritten { from: String, to: String },
     /// F23: `HAND CANCEL` sent to Data2G so it reports each burst's SNR (`REF` lines).
     Data2gSnrOn,
+    /// F24: `BCAST MODE` sent to Data2G, so KISS broadcasts go out in this mode.
+    Data2gBroadcastMode { mode: String },
+    /// F24: Data2G answered WRONG to it.
+    Data2gBroadcastRefused { mode: String },
     /// F14: Mercury reported its listen mode.
     ListenMode { index: i32, name: String },
     /// F14: the multiplexer sent `MODE <index>`.
@@ -136,6 +141,12 @@ pub enum Event {
     ListenModeFailed(String),
     /// A KISS data frame from VarAC (payload bytes after the command byte).
     Broadcast { bytes: usize },
+    /// K2: a KISS frame waits, because another modem than the TX modem has the session.
+    BroadcastHeld { bytes: usize, waiting: usize },
+    /// K2: held KISS frames go to the TX modem.
+    HeldBroadcastsSent { frames: usize },
+    /// K2: a held KISS frame that is not sent.
+    BroadcastDropped { bytes: usize, reason: &'static str },
     /// F14: a KISS frame longer than one broadcast frame; Mercury will cut it off.
     BroadcastTooLong { bytes: usize, max: usize, mode: String },
     /// Phase 1: the TX modem changed (names).
@@ -145,6 +156,9 @@ pub enum Event {
     /// A modem's command connection dropped while it held the session; VarAC is told
     /// DISCONNECTED.
     SessionModemLost { modem: String },
+    /// VarAC called while the modem that would place the call isn't connected; the call was
+    /// not sent and VarAC is told DISCONNECTED.
+    CallNotSent { modem: String },
     /// VarAC's setup sent again to a modem that (re)connected (number of lines).
     SetupReplayed { modem: String, lines: usize },
     /// 3.5: a second modem keyed while another one was keyed; it is aborted.
@@ -237,6 +251,11 @@ impl fmt::Display for Event {
                 f,
                 "F23 Data2G: HAND CANCEL sent so it reports each burst's SNR (REF lines); VarAC gets them as SN"
             ),
+            Event::Data2gBroadcastMode { mode } => write!(f, "F24 Data2G: asked to send broadcasts in {mode}"),
+            Event::Data2gBroadcastRefused { mode } => write!(
+                f,
+                "F24 Data2G answered WRONG to broadcast mode {mode}: its broadcasts stay in its own mode, which may be wider than 500 Hz. Check data2g_broadcast_mode: is it one of Data2G's modes, and within Data2G's --kiss-bw?"
+            ),
             Event::ListenMode { index, name } => write!(f, "F14 Mercury's listen mode is {index} {name}"),
             Event::ListenModeSet { index } => write!(
                 f,
@@ -245,6 +264,11 @@ impl fmt::Display for Event {
             ),
             Event::ListenModeFailed(why) => write!(f, "F14 listen mode not set: {why}"),
             Event::Broadcast { bytes } => write!(f, "KISS broadcast from VarAC, {bytes} bytes"),
+            Event::BroadcastHeld { bytes, waiting } => {
+                write!(f, "K2 KISS broadcast of {bytes} bytes waits for the session to end ({waiting} waiting)")
+            }
+            Event::HeldBroadcastsSent { frames } => write!(f, "K2 the session is over: {frames} held KISS broadcast(s) sent now"),
+            Event::BroadcastDropped { bytes, reason } => write!(f, "K2 held KISS broadcast of {bytes} bytes not sent: {reason}"),
             Event::BroadcastTooLong { bytes, max, mode } => write!(
                 f,
                 "F14 broadcast of {bytes} bytes is longer than {mode}'s {max}; Mercury will cut it off"
@@ -253,6 +277,9 @@ impl fmt::Display for Event {
             Event::TxModemPending { to } => write!(f, "TX modem will change to {to} when this session ends"),
             Event::SessionModemLost { modem } => {
                 write!(f, "modem {modem} dropped during the session; VarAC told DISCONNECTED")
+            }
+            Event::CallNotSent { modem } => {
+                write!(f, "call not sent: {modem} isn't connected to the mux (is it running, and on the mux's ports?); VarAC told DISCONNECTED")
             }
             Event::SetupReplayed { modem, lines } => {
                 write!(f, "VarAC's setup ({lines} lines) sent to {modem}")
@@ -375,9 +402,10 @@ const SUPPRESS_WINDOW: Duration = Duration::from_secs(600);
 /// M1: a link closed by the other station this soon after BUFFER went to 0 is suspicious.
 /// A normal close after delivery takes 13-19 s (baseline D1/D2); the losses were 1.6-2.3 s.
 const DRAIN_CLOSE_WINDOW: Duration = Duration::from_secs(5);
-/// X2: a PENDING this soon after VarAC's own KISS frame is the modem sending it (VARA:
-/// 0.04-0.41 s in baseline E1/E7/E8), not an incoming call.
-const KISS_PENDING_WINDOW: Duration = Duration::from_secs(2);
+/// X2: a PENDING from the TX modem this soon after VarAC's own KISS frame is the modem sending it,
+/// not an incoming call. VARA waits for a clear channel first: 0.04-0.77 s mostly, 2.5 s once
+/// (2026-12-26).
+const KISS_PENDING_WINDOW: Duration = Duration::from_secs(10);
 /// X8: after BUFFER 0 during an F3 hold, wait this long for VarAC's next piece before sending
 /// DISCONNECT. VarAC writes a long message in pieces, each after the modem's BUFFER 0
 /// (VARA 2026-12-05: 1.7-2.1 s later).
@@ -468,8 +496,20 @@ pub struct Core {
     /// until the TX modem unkeys (or this time).
     bcast_until: Option<Instant>,
     bcast_keyed: bool,
+    /// K1: our broadcast has just unkeyed; another keydown before this time is more of it.
+    bcast_reopen_until: Option<Instant>,
+    /// K4: whole KISS frames from VarAC's byte stream.
+    kiss_in: KissSplitter,
+    /// K2: KISS frames held during another modem's session, oldest first.
+    kiss_held: VecDeque<(Instant, KissFrame)>,
+    /// K2: frames wait for a session that is still up.
+    kiss_wait_session: bool,
+    /// K2: that session has ended; the guard time is over at this time.
+    kiss_guard_until: Option<Instant>,
     /// M6: when VarAC's CQ/beacon or KISS broadcast (`cq_out`) started.
     cq_at: Option<Instant>,
+    /// VarAC's call wasn't sent (its modem isn't connected): it gets DISCONNECTED at this time.
+    refused_call: Option<Instant>,
     /// Phase 3: KISS frames recently passed to VarAC, so one heard by two modems goes once.
     kiss_recent: Vec<(Instant, Vec<u8>)>,
     /// M2: the modem that held the last session (or call).
@@ -504,6 +544,9 @@ impl Tail {
 const RELISTEN_GUARD: Duration = Duration::from_secs(3);
 /// Phase 3: longest pause of the other modems for one CQ, beacon or broadcast of ours.
 const BCAST_PAUSE: Duration = Duration::from_secs(60);
+/// K2: at most this many KISS frames are held, each at most this long.
+const KISS_HELD_MAX: usize = 16;
+const KISS_HELD_FOR: Duration = Duration::from_secs(600);
 /// Phase 3: a KISS frame heard by two modems within this time is passed once.
 const KISS_DEDUPE: Duration = Duration::from_secs(2);
 /// M2: after a Data2G session the other modems wait at least this long (its last keydown
@@ -515,6 +558,9 @@ const DATA2G_TAIL: Duration = Duration::from_secs(8);
 const CQ_OUT_MAX: Duration = Duration::from_secs(120);
 /// M2: the longest a session's tail is watched for.
 const TAIL_MAX: Duration = Duration::from_secs(30);
+/// A call that can't be placed is ended this long after VarAC's CONNECT. An answer in the same
+/// millisecond leaves VarAC's button on DISCONNECT (bench, 2026-12-25 16:26).
+const REFUSED_CALL_DELAY: Duration = Duration::from_secs(2);
 
 fn secs(s: f64) -> Option<Duration> {
     (s > 0.0).then(|| Duration::from_secs_f64(s))
@@ -611,7 +657,13 @@ impl Core {
             was_in_use: false,
             bcast_until: None,
             bcast_keyed: false,
+            bcast_reopen_until: None,
+            kiss_in: KissSplitter::default(),
+            kiss_held: VecDeque::new(),
+            kiss_wait_session: false,
+            kiss_guard_until: None,
             cq_at: None,
+            refused_call: None,
             kiss_recent: Vec::new(),
             last_session: None,
             tail: None,
@@ -621,6 +673,18 @@ impl Core {
     /// Phase 3: time after a session before the modems listen again (config `relisten_guard_secs`).
     pub fn set_relisten_guard(&mut self, secs: f64) {
         self.relisten_guard = Duration::from_secs_f64(secs.max(0.0));
+    }
+
+    /// `[version]`: what the client is told for each modem's `VERSION`.
+    pub fn set_version_replies(&mut self, replies: &[crate::config::VersionReply]) {
+        for (l, r) in self.links.iter_mut().zip(replies) {
+            l.version_reply = r.clone();
+        }
+    }
+
+    /// The version modem `m`'s program file gives (Mercury's real one).
+    pub fn set_program_version(&mut self, m: usize, v: String) {
+        self.links[m].program_version = Some(v);
     }
 
     /// Phase 3 is on: several modems, and one besides the TX modem answers calls. Otherwise the
@@ -691,6 +755,24 @@ impl Core {
         }
     }
 
+    /// Forget the guard time, broadcast pause and session tail that have passed. They are in
+    /// `next_deadline`: one left in the past would make the station loop spin.
+    fn expire_listen_timers(&mut self, now: Instant) {
+        if self.tail.as_ref().is_some_and(|t| now >= t.cap()) {
+            self.tail = None;
+        }
+        if let Some(t) = self.tail.as_mut().filter(|t| now >= t.wait_until) {
+            t.wait_until = t.ended; // passed: from here only a keydown holds the others
+        }
+        if self.relisten_at.is_some_and(|t| now >= t) {
+            self.relisten_at = None;
+        }
+        if self.bcast_until.is_some_and(|t| now >= t) {
+            self.bcast_until = None;
+            self.bcast_keyed = false;
+        }
+    }
+
     /// Phase 3: bring every modem's listening in line with `should_listen`. The session modem
     /// is left alone.
     fn reconcile_listen(&mut self, now: Instant, out: &mut Vec<Out>) {
@@ -704,6 +786,8 @@ impl Core {
             }
         }
         if !self.trimode() {
+            // A change of TX modem can end trimode while these run.
+            self.expire_listen_timers(now);
             return;
         }
         let in_use = self.st.state != State::Idle;
@@ -720,19 +804,7 @@ impl Core {
             });
         }
         self.was_in_use = in_use;
-        if self.tail.as_ref().is_some_and(|t| now >= t.cap()) {
-            self.tail = None;
-        }
-        if let Some(t) = self.tail.as_mut().filter(|t| now >= t.wait_until) {
-            t.wait_until = t.ended; // passed: from here only a keydown holds the others
-        }
-        if self.relisten_at.is_some_and(|t| now >= t) {
-            self.relisten_at = None;
-        }
-        if self.bcast_until.is_some_and(|t| now >= t) {
-            self.bcast_until = None;
-            self.bcast_keyed = false;
-        }
+        self.expire_listen_timers(now);
         for m in 0..self.links.len() {
             if self.session == Some(m) {
                 continue;
@@ -829,7 +901,78 @@ impl Core {
                 self.switch_tx(now, m, out);
             }
         }
+        let send = !self.track_kiss_wait(now) && self.kiss_free_at().is_some_and(|t| now >= t);
+        self.drop_old_kiss(now, out);
+        if send {
+            self.kiss_guard_until = None;
+            if !self.kiss_held.is_empty() {
+                // Before `reconcile_listen`, so the other modems don't start listening now.
+                self.pause_for_broadcast(now, out);
+            }
+        }
         self.reconcile_listen(now, out);
+        if send && !self.kiss_held.is_empty() {
+            out.push(Out::Event(Event::HeldBroadcastsSent { frames: self.kiss_held.len() }));
+            for (_, f) in std::mem::take(&mut self.kiss_held) {
+                self.send_kiss(now, f, out);
+            }
+        }
+    }
+
+    /// K2: follow the sessions KISS frames wait for: one on another modem than the TX modem, or
+    /// any that starts while frames are held. True if it has just ended (the guard time starts).
+    fn track_kiss_wait(&mut self, now: Instant) -> bool {
+        if self.st.state != State::Idle {
+            self.kiss_wait_session = self.act() != self.tx || !self.kiss_held.is_empty();
+            self.kiss_guard_until = None;
+            return false;
+        }
+        let ended = std::mem::take(&mut self.kiss_wait_session);
+        if ended {
+            self.kiss_guard_until = Some(now + self.relisten_guard);
+        }
+        ended
+    }
+
+    /// K2: when KISS frames may go out again: after the guard time and the session's tail (M2).
+    fn kiss_free_at(&self) -> Option<Instant> {
+        let tail = self.tail.as_ref().map(|t| if t.keyed { t.cap() } else { t.wait_until });
+        self.kiss_guard_until.map(|g| [self.relisten_at, tail].into_iter().flatten().fold(g, Instant::max))
+    }
+
+    /// K2: must a KISS frame wait now? A session on the TX modem itself doesn't hold it: the
+    /// modem does its own waiting, except ARDOP.
+    fn kiss_must_wait(&self) -> bool {
+        if self.st.state == State::Idle {
+            self.kiss_wait_session || self.kiss_guard_until.is_some()
+        } else {
+            self.act() != self.tx || self.links[self.tx].kiss_waits
+        }
+    }
+
+    /// Modem `m` can't send a broadcast during a session of its own (ARDOP): hold them.
+    pub fn hold_kiss_in_session(&mut self, m: usize) {
+        self.links[m].kiss_waits = true;
+    }
+
+    fn drop_old_kiss(&mut self, now: Instant, out: &mut Vec<Out>) {
+        while self.kiss_held.front().is_some_and(|(t, _)| now >= *t + KISS_HELD_FOR) {
+            self.drop_held_kiss("it waited 10 minutes", out);
+        }
+    }
+
+    /// Drop the oldest held frame.
+    fn drop_held_kiss(&mut self, reason: &'static str, out: &mut Vec<Out>) {
+        if let Some((_, f)) = self.kiss_held.pop_front() {
+            out.push(Out::Event(Event::BroadcastDropped { bytes: f.data_len().unwrap_or(0), reason }));
+        }
+    }
+
+    /// VarAC is gone: nothing it left waiting goes out without it.
+    fn drop_all_held_kiss(&mut self, out: &mut Vec<Out>) {
+        while !self.kiss_held.is_empty() {
+            self.drop_held_kiss("VarAC's connection closed", out);
+        }
     }
 
     /// The key a setup command is remembered under: a later one with the same key replaces it.
@@ -870,6 +1013,14 @@ impl Core {
                         self.listen_sent[m] = None;
                     } else {
                         self.links[m].send_own_command(now, "LISTEN OFF", out);
+                    }
+                }
+                // K3: CHAT ON turns Aether's listening on too: LISTEN OFF again if it was off.
+                if t.eq_ignore_ascii_case("CHAT ON") {
+                    if !trimode {
+                        self.links[m].send_own_command(now, "LISTEN OFF", out);
+                    } else if self.listen_sent[m] == Some(false) {
+                        self.listen_sent[m] = None;
                     }
                 }
             }
@@ -992,6 +1143,7 @@ impl Core {
                 self.set_state(State::Disconnecting, &mut out);
             }
         }
+        self.track_kiss_wait(now);
         out
     }
 
@@ -1017,10 +1169,14 @@ impl Core {
     pub fn app_cmd_reset(&mut self, now: Instant) -> Vec<Out> {
         let mut out = Vec::new();
         self.st.app_line.clear();
+        self.refused_call = None;
         self.st.app_gone = false;
         self.app_up = true;
         // A new VarAC connection sends its setup again.
         self.setup.clear();
+        for l in &mut self.links {
+            l.app_bcast = false; // F24
+        }
         // A new VarAC hasn't sent a CQ or broadcast (the modem link may have stayed up).
         self.st.cq_out = false;
         self.st.kiss_sent_at = None;
@@ -1033,6 +1189,8 @@ impl Core {
             self.set_state(State::Idle, &mut out);
             self.links[held].start_mode_check(now);
         }
+        self.drop_all_held_kiss(&mut out);
+        self.track_kiss_wait(now);
         out
     }
 
@@ -1048,6 +1206,7 @@ impl Core {
     pub fn app_cmd_closed(&mut self, now: Instant) -> Vec<Out> {
         let mut out = Vec::new();
         self.st.app_line.clear();
+        self.refused_call = None;
         self.st.app_gone = true;
         let cmd = match self.st.state {
             State::Idle => None,
@@ -1071,6 +1230,7 @@ impl Core {
         }
         self.app_up = false;
         self.setup.clear();
+        self.drop_all_held_kiss(&mut out);
         self.after(now, &mut out);
         out
     }
@@ -1088,6 +1248,8 @@ impl Core {
         self.links[m].opened(now);
         let trimode = self.trimode();
         let listen_off = !trimode && (m != self.tx || !self.app_up);
+        // F24: before VarAC's setup, so a BCAST MODE of VarAC's own would win.
+        self.links[m].set_broadcast_mode(now, &mut out);
         if self.app_up && !self.setup.is_empty() {
             let lines: Vec<String> = self
                 .setup
@@ -1142,6 +1304,9 @@ impl Core {
             ptt,
             self.relisten_at,
             self.bcast_until,
+            self.refused_call,
+            self.kiss_free_at(),
+            self.kiss_held.front().map(|(t, _)| *t + KISS_HELD_FOR),
             self.tail.as_ref().map(|t| if !t.keyed && t.wait_until > t.ended { t.wait_until } else { t.cap() }),
         ]
             .into_iter()
@@ -1253,7 +1418,26 @@ impl Core {
             l.app_command_seen(now, word);
         }
         match word {
+            "CONNECT" if !self.lkr().modem_link => {
+                // Nothing would place this call or ever answer it: end it here, so VarAC isn't
+                // left calling. The other modems keep listening.
+                out.push(Out::Event(Event::CallNotSent { modem: self.lkr().name.clone() }));
+                out.push(Out::ToApp(Port::Cmd, line("OK")));
+                self.end_session();
+                self.set_state(State::Idle, out);
+                self.refused_call = Some(now + REFUSED_CALL_DELAY);
+            }
+            "DISCONNECT" | "ABORT" if self.refused_call.is_some() || !self.lkr().modem_link => {
+                // No modem to answer it. VarAC may think a call is still going out (it did after
+                // a call made while it had no connection to the mux itself): tell it there is none.
+                self.refused_call = None;
+                out.push(Out::ToApp(Port::Cmd, line("OK")));
+                self.end_session();
+                self.set_state(State::Idle, out);
+                out.push(Out::ToApp(Port::Cmd, line("DISCONNECTED")));
+            }
             "CONNECT" => {
+                self.refused_call = None;
                 self.end_session();
                 self.st.suppress_disconnected_until = None;
                 if self.fx.clean_tx_buffer {
@@ -1355,10 +1539,20 @@ impl Core {
             ref_first(&mut lines);
         }
         for raw in lines {
+            // A call coming in: VarAC's own call that wasn't sent ends first.
+            if self.refused_call.is_some() && matches!(text(&raw).split_whitespace().next(), Some("PENDING" | "CONNECTED")) {
+                self.end_refused_call(&mut out);
+            }
             self.handle_modem_line(m, now, raw, &mut out);
         }
         self.after(now, &mut out);
         out
+    }
+
+    fn end_refused_call(&mut self, out: &mut Vec<Out>) {
+        if self.refused_call.take().is_some() {
+            out.push(Out::ToApp(Port::Cmd, line("DISCONNECTED")));
+        }
     }
 
     fn handle_modem_line(&mut self, m: usize, now: Instant, raw: Vec<u8>, out: &mut Vec<Out>) {
@@ -1392,6 +1586,15 @@ impl Core {
         }
         if let Some(on) = t.strip_prefix("PTT ").map(|v| v == "ON") {
             self.lk().ptt = on;
+            // K1: a modem may send one broadcast in several keydowns (Aether from beta.21: 25 s
+            // each). Another one within the guard time is more of it: the others stay paused.
+            if on {
+                let more = self.bcast_reopen_until.take().is_some_and(|t| now < t);
+                if more && self.st.state == State::Idle && self.trimode() && m == self.tx {
+                    self.bcast_until = Some(now + BCAST_PAUSE);
+                    self.quiet_others(m, now, out);
+                }
+            }
             self.tail_ptt(m, on, now, out);
             // M6: Data2G sends VarAC's CQ/beacon with PTT ON/OFF only, no PENDING/CANCELPENDING:
             // its PTT OFF is the end of it.
@@ -1407,11 +1610,14 @@ impl Core {
             if self.bcast_until.is_some() {
                 if on {
                     self.bcast_keyed = true;
+                    // K1: the longest pause counts from the last keydown.
+                    self.bcast_until = Some(now + BCAST_PAUSE);
                 } else if self.bcast_keyed {
                     // Phase 3: our broadcast is off the air; listen again after the guard time.
                     self.bcast_until = None;
                     self.bcast_keyed = false;
                     self.relisten_at = Some(now + self.relisten_guard);
+                    self.bcast_reopen_until = self.relisten_at;
                 }
             }
             self.relay_combined(now, false, raw, out);
@@ -1515,7 +1721,8 @@ impl Core {
             "PENDING" => {
                 // The modem also says PENDING while VarAC's own CQ or beacon goes out, and (VARA,
                 // X2) while it sends VarAC's KISS broadcast.
-                if self.st.kiss_sent_at.take().is_some_and(|t| now.duration_since(t) <= KISS_PENDING_WINDOW) {
+                let own = self.act() == self.tx && self.st.kiss_sent_at.take().is_some_and(|t| now.duration_since(t) <= KISS_PENDING_WINDOW);
+                if own {
                     self.st.cq_out = true;
                     self.cq_at = Some(now);
                 }
@@ -1579,6 +1786,7 @@ impl Core {
             return vec![Out::Event(Event::IdleDataDropped { bytes: bytes.len(), state: self.st.state })];
         }
         self.lk().count_app_data(now, bytes.len() as u64);
+        self.lk().note_text(bytes);
         if self.in_session() {
             self.st.unreported = true;
         }
@@ -1601,25 +1809,43 @@ impl Core {
         self.lk().modem_data(now, bytes)
     }
 
-    // ------------------------------------------------------------------ KISS port (pass-through)
+    // ------------------------------------------------------------------ KISS port (whole frames)
 
     pub fn app_kiss(&mut self, now: Instant, bytes: &[u8]) -> Vec<Out> {
         let mut out = Vec::new();
-        // 3.1: KISS frames go to the TX modem.
-        let tx = self.tx;
-        if self.st.state == State::Idle {
-            self.pause_for_broadcast(now, &mut out);
-        }
-        for (cmd, len) in self.links[tx].kiss_meter.feed(bytes) {
-            if cmd > 0x02 {
-                continue; // not a data frame (0x00 KISS, 0x01 VARA AX.25, 0x02 VARA data)
+        for f in self.kiss_in.feed(bytes) {
+            // K2: never key the TX modem over another modem's session. Settings don't key.
+            if let Some(len) = f.data_len().filter(|_| self.kiss_must_wait()) {
+                if self.kiss_held.len() >= KISS_HELD_MAX {
+                    self.drop_held_kiss("too many are waiting", &mut out);
+                }
+                self.kiss_held.push_back((now, f));
+                out.push(Out::Event(Event::BroadcastHeld { bytes: len, waiting: self.kiss_held.len() }));
+                continue;
             }
+            // K4: only what goes on the air pauses the other modems.
+            if f.data_len().is_some() && self.st.state == State::Idle {
+                self.pause_for_broadcast(now, &mut out);
+            }
+            self.send_kiss(now, f, &mut out);
+        }
+        out
+    }
+
+    /// 3.1: KISS frames go to the TX modem.
+    fn send_kiss(&mut self, now: Instant, f: KissFrame, out: &mut Vec<Out>) {
+        let tx = self.tx;
+        if let Some(len) = f.data_len() {
             out.push(Out::Event(Event::Broadcast { bytes: len }));
             self.st.kiss_sent_at = Some(now);
-            self.links[tx].check_broadcast(len, &mut out);
+            self.links[tx].check_broadcast(len, out);
         }
-        out.push(Out::ToModem(tx, Port::Kiss, bytes.to_vec()));
-        out
+        out.push(Out::ToModem(tx, Port::Kiss, f.raw));
+    }
+
+    /// VarAC's KISS connection was (re)opened: forget a frame the old one left unfinished.
+    pub fn app_kiss_opened(&mut self) {
+        self.kiss_in = KissSplitter::default();
     }
 
     /// KISS frames from a modem: phase 1 passes the TX modem's only; phase 3 every modem's,
@@ -1655,6 +1881,10 @@ impl Core {
         let mut out = Vec::new();
         for l in &mut self.links {
             l.tick_early(now, &mut out);
+        }
+
+        if self.refused_call.is_some_and(|t| t <= now) {
+            self.end_refused_call(&mut out);
         }
 
         if self.st.settle_until.is_some_and(|t| t <= now) && self.st.held_until.is_some() {
@@ -1750,6 +1980,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::VersionReply;
 
     struct Bench {
         core: Core,
@@ -1761,7 +1992,10 @@ mod tests {
             Self::with(Fixups::default())
         }
         fn with(fx: Fixups) -> Self {
-            Self { core: Core::new(fx), t0: Instant::now() }
+            let mut core = Core::new(fx);
+            // The modem is there, without the lines the mux sends when it connects.
+            core.links[0].modem_link = true;
+            Self { core, t0: Instant::now() }
         }
         fn at(&self, s: f64) -> Instant {
             self.t0 + Duration::from_secs_f64(s)
@@ -2216,6 +2450,7 @@ mod tests {
         assert_eq!(s.link.as_deref(), Some("N0CALL N1CALL 500"));
         assert_eq!(s.sn, Some(4.4));
         assert_eq!(s.mycall.as_deref(), Some("N0CALL"));
+        assert!(s.modems[0].session, "the status page names this modem under the link");
     }
 
     #[test]
@@ -2244,7 +2479,7 @@ mod tests {
 
     #[test]
     fn f5_abort_that_works_passes_through() {
-        let mut b = Bench::new();
+        let mut b = Bench::with(Fixups { broadcast_mode: -1, modem_silence_warn_secs: 0.0, ..Fixups::default() });
         b.connect();
         b.app(20.0, "ABORT");
         b.mdm(20.1, &["OK"]);
@@ -2428,6 +2663,61 @@ mod tests {
         assert!(!has(&out, |e| matches!(e, Event::DrainThenClosed { .. })));
     }
 
+    /// F25: the BUFFER lines VarAC gets for the modem's, after these writes.
+    fn f25(b: &mut Bench, writes: &[&[u8]], buffers: &[u64]) -> Vec<String> {
+        b.connect();
+        for (i, w) in writes.iter().enumerate() {
+            b.core.app_data(b.at(10.0 + i as f64 / 10.0), w);
+        }
+        let mut got = Vec::new();
+        for (i, n) in buffers.iter().enumerate() {
+            let out = b.mdm(12.0 + i as f64, &[&format!("BUFFER {n}")]);
+            got.extend(to_app(&out).into_iter().filter(|l| l.starts_with("BUFFER")));
+            assert_eq!(b.core.status(b.at(12.0 + i as f64)).queued, *n, "the mux keeps the modem's figure");
+        }
+        got
+    }
+
+    #[test]
+    fn f25_a_buffer_larger_than_the_text_is_held() {
+        // Bench 2026-12-26 15:08:37, ARDOP: 22 characters, 25 bytes, BUFFER 25 until all was sent.
+        let chat: &[u8] = b"22 de N0CALL <R+11> <S:V>";
+        let long = [b"27349 ".as_slice(), &[b'x'; 16378]].concat();
+        let rest = vec![b'y'; 27349 - 16378];
+        let accents = "14 test \u{e9} \u{fc} 73 \u{1f600}".as_bytes().to_vec();
+        let both = b"4 &IT&22 de N0CALL <R+11> <S:V>".to_vec();
+        let cases: [(&str, Vec<&[u8]>, &[u64], &[&str]); 9] = [
+            ("chat", vec![chat], &[25, 25, 23, 22, 21, 6, 0], &["BUFFER 21", "BUFFER 6", "BUFFER 0"]),
+            ("only 0", vec![chat], &[25, 0], &["BUFFER 0"]),
+            ("a file in pieces", vec![&long, &rest], &[27355, 16384, 0], &["BUFFER 16384", "BUFFER 0"]),
+            ("chat after half a file", vec![&long, chat], &[25, 0], &["BUFFER 0"]),
+            ("chat after a file in pieces", vec![&long, &rest, chat], &[25, 3, 0], &["BUFFER 3", "BUFFER 0"]),
+            ("accents", vec![&accents], &[21, 13, 0], &["BUFFER 13", "BUFFER 0"]),
+            ("two in one write", vec![&both], &[31, 25, 20, 0], &["BUFFER 20", "BUFFER 0"]),
+            ("no length", vec![b"hello there"], &[11, 0], &["BUFFER 11", "BUFFER 0"]),
+            ("nothing written", vec![], &[17, 0], &["BUFFER 17", "BUFFER 0"]),
+        ];
+        for modem in [Modem::Other, Modem::Data2G, Modem::Vara] {
+            for (what, writes, buffers, want) in &cases {
+                let mut b = Bench::new();
+                b.core.links[0].modem = modem;
+                assert_eq!(f25(&mut b, writes, buffers), *want, "{what}, {modem:?}");
+            }
+        }
+        let mut b = Bench { core: Core::new(Fixups { hold_full_buffer: false, ..Fixups::default() }), t0: Instant::now() };
+        b.core.links[0].modem = Modem::Other;
+        assert_eq!(f25(&mut b, &[chat], &[25, 0]), ["BUFFER 25", "BUFFER 0"], "switched off");
+    }
+
+    #[test]
+    fn f25_holding_the_buffer_keeps_the_disconnect_waiting() {
+        // F3 goes by the modem's own figure, which VarAC wasn't shown.
+        let mut b = Bench::new();
+        b.core.links[0].modem = Modem::Other;
+        assert!(f25(&mut b, &[b"22 de N0CALL <R+11> <S:V>"], &[25]).is_empty());
+        assert!(to_modem(&b.app(13.0, "DISCONNECT")).is_empty(), "held: 25 bytes are still queued");
+    }
+
     #[test]
     fn x2_pending_after_own_kiss_frame_is_not_a_call() {
         // Baseline E7 on VARA: PENDING|PTT ON|BUSY ON 0.04 s after VarAC's KISS frame.
@@ -2444,6 +2734,40 @@ mod tests {
         assert!(!b.core.status(b.at(23.0)).cq);
         // A real call later still shows.
         b.mdm(40.0, &["PENDING"]);
+        assert_eq!(b.core.state(), State::Answering);
+    }
+
+    #[test]
+    fn x2_vara_may_wait_before_it_sends_a_broadcast() {
+        // Bench 2026-12-26 15:34:38: PENDING came 2.5 s after the frame and showed as a call.
+        for wait in [2.5, 9.9] {
+            let mut b = trimode_bench();
+            b.core.app_kiss(b.at(10.0), &[0xC0, 0x01, b'x', b'y', 0xC0]);
+            let out = mdm_n(&mut b, 0, 10.0 + wait, &["PENDING", "PTT ON", "BUSY ON"]);
+            assert!(!has(&out, |e| matches!(e, Event::CallTaken { .. })), "{wait}");
+            assert_eq!(b.core.state(), State::Idle);
+            assert!(b.core.status(b.at(21.0)).cq);
+            mdm_n(&mut b, 0, 31.0, &["PTT OFF", "CANCELPENDING", "BUSY OFF"]);
+            assert!(!b.core.status(b.at(32.0)).cq);
+            // A call in that time is still taken once it connects.
+            b.core.app_kiss(b.at(40.0), &[0xC0, 0x01, b'x', b'y', 0xC0]);
+            mdm_n(&mut b, 0, 44.0, &["PENDING"]);
+            mdm_n(&mut b, 0, 50.0, &["CONNECTED N1CALL N0CALL 500"]);
+            assert_eq!(b.core.state(), State::Connected);
+        }
+    }
+
+    #[test]
+    fn x2_a_call_on_another_modem_after_a_broadcast_is_a_call() {
+        // The TX modem said no PENDING; the other one listens again once it has unkeyed.
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        b.core.app_kiss(b.at(10.0), &[0xC0, 0x01, b'x', b'y', 0xC0]);
+        mdm_n(&mut b, 0, 10.1, &["PTT ON"]);
+        mdm_n(&mut b, 0, 12.0, &["PTT OFF"]);
+        b.tick(15.1);
+        let out = mdm_n(&mut b, 1, 16.0, &["PENDING"]);
+        assert!(has(&out, |e| matches!(e, Event::CallTaken { tx: false, .. })));
         assert_eq!(b.core.state(), State::Answering);
     }
 
@@ -2801,7 +3125,7 @@ mod tests {
         assert!(to_modem_n(&out, 1).is_empty(), "Mercury stays at LISTEN OFF");
         // A setting Mercury rejects is logged, not shown to VarAC.
         let out = b.app(3.0, "CHAT ON");
-        assert_eq!(to_modem_n(&out, 1), ["CHAT ON"]);
+        assert_eq!(to_modem_n(&out, 1), ["CHAT ON", "LISTEN OFF"], "K3");
         assert!(to_app(&mdm_n(&mut b, 1, 3.1, &["WRONG"])).is_empty());
         // VERSION: the TX modem only.
         let out = b.app(4.0, "VERSION");
@@ -2944,6 +3268,64 @@ mod tests {
         // While the TX modem is down, VarAC's setup is answered by the mux.
         b.core.modem_cmd_closed(0, b.at(13.0));
         assert_eq!(to_app(&b.app(14.0, "BW500")), ["OK"]);
+    }
+
+    #[test]
+    fn call_on_a_modem_that_is_not_connected_ends_at_once() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        b.core.modem_cmd_closed(0, b.at(2.0));
+        for s in [3.0, 6.0] {
+            let out = b.app(s, "CONNECT N0CALL N1CALL");
+            assert_eq!(to_app(&out), ["OK"]);
+            assert!(to_app(&b.tick(s + 1.9)).is_empty(), "not at once: VarAC's button would stay on DISCONNECT");
+            assert_eq!(to_app(&b.tick(s + 2.0)), ["DISCONNECTED"]);
+            assert!(to_app(&b.tick(s + 2.1)).is_empty(), "once");
+            assert!(to_modem(&out).is_empty(), "nothing sent, and the other modem keeps listening");
+            assert!(has(&out, |e| matches!(e, Event::CallNotSent { modem } if modem == "VARA")));
+            assert_eq!(b.core.state(), State::Idle);
+        }
+        assert_eq!(tm_listening(&b, 8.2), [false, true]);
+        // Disconnect pressed within the 2 s: answered at once, and only once.
+        b.app(9.0, "CONNECT N0CALL N1CALL");
+        assert_eq!(to_app(&b.app(9.5, "DISCONNECT")), ["OK", "DISCONNECTED"]);
+        assert!(to_app(&b.tick(11.5)).is_empty());
+        // The other modem still answers a call within the 2 s; VarAC's own ends first.
+        b.app(12.0, "CONNECT N0CALL N1CALL");
+        assert_eq!(to_app(&mdm_n(&mut b, 1, 12.5, &["PENDING"])), ["DISCONNECTED", "PENDING"]);
+        assert_eq!(b.core.state(), State::Answering);
+        mdm_n(&mut b, 1, 13.0, &["CANCELPENDING"]);
+        // The first modem calls again once it is back.
+        b.core.modem_cmd_opened(0, b.at(20.0));
+        let out = b.app(21.0, "CONNECT N0CALL N1CALL");
+        assert!(to_modem_n(&out, 0).contains(&"CONNECT N0CALL N1CALL".to_string()));
+        assert_eq!(b.core.state(), State::Calling);
+    }
+
+    #[test]
+    fn disconnect_and_abort_are_answered_while_the_modem_is_not_connected() {
+        for cmd in ["DISCONNECT", "ABORT"] {
+            let mut b = trimode_bench();
+            b.app(1.0, "LISTEN ON");
+            b.core.modem_cmd_closed(0, b.at(2.0));
+            let out = b.app(3.0, cmd);
+            assert_eq!(to_app(&out), ["OK", "DISCONNECTED"], "{cmd}");
+            assert!(to_modem(&out).is_empty(), "{cmd}");
+            assert_eq!(b.core.state(), State::Idle);
+            assert_eq!(tm_listening(&b, 3.1), [false, true]);
+        }
+    }
+
+    #[test]
+    fn call_before_the_only_modem_ever_connected_ends_at_once() {
+        let mut b = Bench { core: Core::new(Fixups::default()), t0: Instant::now() };
+        b.core.app_cmd_reset(b.at(0.0));
+        let out = b.app(1.0, "CONNECT N0CALL N1CALL");
+        assert_eq!(to_app(&out), ["OK"]);
+        assert!(to_modem(&out).is_empty());
+        assert_eq!(b.core.state(), State::Idle);
+        assert_eq!(b.core.next_deadline(), Some(b.at(3.0)));
+        assert_eq!(to_app(&b.tick(3.0)), ["DISCONNECTED"]);
     }
 
     #[test]
@@ -3234,7 +3616,7 @@ mod tests {
         let out = b.open_modem(0.0);
         assert!(!to_modem(&out).contains(&"HAND CANCEL".to_string()));
         let out = b.mdm(0.05, &["VERSION Data2G 1.0.0-beta1"]);
-        assert_eq!(to_modem(&out), ["HAND CANCEL"]);
+        assert_eq!(to_modem(&out), ["BCAST MODE 0 n10-qpsk-r1/5", "HAND CANCEL"]);
         assert!(to_modem(&b.mdm(0.06, &["VERSION Data2G 1.0.0-beta1"])).is_empty(), "once per connection");
 
         // VARA and Mercury: never.
@@ -3248,6 +3630,97 @@ mod tests {
         let mut b = data2g_idle(Fixups { data2g_snr: false, ..Fixups::default() });
         assert!(!to_modem(&b.open_modem(1.0)).contains(&"HAND CANCEL".to_string()));
         assert_eq!(to_app(&b.mdm(2.0, &["REF 1 10.0 0.0 12.0"])), ["REF 1 10.0 0.0 12.0"]);
+    }
+
+    // ---------------------------------------------------------------- F24 (Data2G broadcast mode)
+
+    const F24: &str = "BCAST MODE 0 n10-qpsk-r1/5";
+
+    fn f24_sent(out: &[Out]) -> usize {
+        to_modem(out).iter().filter(|l| l.starts_with("BCAST")).count()
+    }
+
+    #[test]
+    fn f24_broadcast_mode_sent_once_per_connection() {
+        let mut b = data2g_idle(Fixups::default());
+        // Data2G's answers: BCAST MODE's OK, VERSION, HAND CANCEL's OK. VarAC sees none of them.
+        let out = b.open_modem(10.0);
+        assert_eq!(f24_sent(&out), 1);
+        assert!(to_modem(&out).contains(&F24.to_string()));
+        let out = b.mdm(10.1, &["OK", "VERSION Data2G 1.0.0-beta1", "OK"]);
+        assert!(to_app(&out).is_empty(), "{:?}", to_app(&out));
+        assert_eq!(f24_sent(&out), 0, "VERSION doesn't send it again");
+        // VarAC connects, changes bandwidth and broadcasts: still once.
+        b.core.app_cmd_reset(b.at(20.0));
+        assert_eq!(f24_sent(&b.app(20.1, "BW2300")), 0);
+        assert_eq!(to_app(&b.mdm(20.2, &["OK"])), ["OK"], "VarAC's own answer");
+        assert_eq!(f24_sent(&b.core.app_kiss(b.at(21.0), &[0xC0, 0x00, b'x', 0xC0])), 0);
+        // Data2G restarts: again, before VarAC's setup. One reply to VarAC per command of its own.
+        b.core.modem_cmd_closed(0, b.at(30.0));
+        let out = b.core.modem_cmd_opened(0, b.at(32.0));
+        assert_eq!(to_modem(&out)[..2], [F24, "BW2300"]);
+        assert_eq!(f24_sent(&out), 1);
+        b.app(32.05, "CHAT ON");
+        let n = to_modem(&out).len(); // every one answered OK, but VERSION with its line
+        let mut lines = vec!["OK"; n - 1];
+        lines.push("VERSION Data2G 1.0.0-beta1");
+        lines.push("OK");
+        assert_eq!(to_app(&b.mdm(32.1, &lines)), ["OK"], "CHAT ON's only");
+    }
+
+    #[test]
+    fn f24_wrong_is_kept_from_varac_and_warned_about() {
+        let mut b = data2g_idle(Fixups::default());
+        b.open_modem(10.0);
+        let out = b.mdm(10.1, &["WRONG", "VERSION Data2G 1.0.0-beta1", "OK"]);
+        assert!(to_app(&out).is_empty(), "{:?}", to_app(&out));
+        assert!(has(&out, |e| matches!(e, Event::Data2gBroadcastRefused { mode } if mode == "n10-qpsk-r1/5")));
+        // A WRONG to VarAC's own command (TUNE ?) is VarAC's, with no warning.
+        b.core.app_cmd_reset(b.at(20.0));
+        b.app(20.1, "TUNE ?");
+        let out = b.mdm(20.2, &["WRONG"]);
+        assert_eq!(to_app(&out), ["WRONG"]);
+        assert!(!has(&out, |e| matches!(e, Event::Data2gBroadcastRefused { .. })));
+    }
+
+    #[test]
+    fn f24_bcast_lines_kept_from_varac_unless_it_asked() {
+        let heard = ["BCAST 0 HEARD 12.5 mode=qpsk-r1/5", "BCAST * MISSED qpsk-r1/5 3", "BCAST 0 LOST 1"];
+        let mut b = data2g_idle(Fixups::default());
+        b.mdm(0.02, &["OK"]);
+        b.core.app_cmd_reset(b.at(20.0));
+        assert!(to_app(&b.mdm(20.1, &heard)).is_empty());
+        // VarAC uses BCAST itself (it doesn't today): it gets the answer and the lines.
+        assert_eq!(to_modem(&b.app(21.0, "BCAST OPEN TEST")), ["BCAST OPEN TEST"]);
+        assert_eq!(to_app(&b.mdm(21.1, &["BCAST PORT 1"])), ["BCAST PORT 1"]);
+        assert_eq!(to_app(&b.mdm(22.0, &heard)), heard);
+        // Data2G restarts: BCAST OPEN is sent again by the mux, so its answer is the mux's.
+        b.core.modem_cmd_closed(0, b.at(30.0));
+        assert_eq!(to_modem(&b.core.modem_cmd_opened(0, b.at(32.0)))[..2], [F24, "BCAST OPEN TEST"]);
+        assert!(to_app(&b.mdm(32.1, &["OK", "BCAST PORT 1", "VERSION Data2G 1.0.0-beta1", "OK"])).is_empty());
+        // A new VarAC hasn't asked.
+        b.core.app_cmd_reset(b.at(40.0));
+        assert!(to_app(&b.mdm(40.1, &heard)).is_empty());
+    }
+
+    #[test]
+    fn f24_only_data2g_and_off_when_empty() {
+        for kind in [Modem::Vara, Modem::Mercury, Modem::Other, Modem::Data2G] {
+            let mode = if kind == Modem::Data2G { "" } else { "n10-qpsk-r1/5" };
+            let fx = Fixups { data2g_broadcast_mode: mode.into(), ..Fixups::default() };
+            let specs = vec![ModemSpec { name: "M".into(), modem: Some(kind), fx: fx.clone(), listen: true }];
+            let mut b = Bench { core: Core::with_modems(fx, specs, 0), t0: Instant::now() };
+            assert_eq!(f24_sent(&b.open_modem(0.0)), 0, "{kind:?}");
+            assert_eq!(f24_sent(&b.mdm(0.1, &["VERSION something"])), 0, "{kind:?}");
+        }
+        // Off: Data2G's BCAST lines, should any come, pass as they are.
+        let mut b = data2g_idle(Fixups { data2g_broadcast_mode: String::new(), ..Fixups::default() });
+        assert_eq!(to_app(&b.mdm(2.0, &["BCAST 0 LOST 1"])), ["BCAST 0 LOST 1"]);
+        // With several modems, only Data2G gets it, whichever is the TX modem.
+        let mut b = vara_data2g_bench();
+        let t = b.at(300.0);
+        assert!(to_modem_n(&b.core.modem_cmd_opened(0, t), 0).iter().all(|l| !l.starts_with("BCAST")));
+        assert!(to_modem_n(&b.core.modem_cmd_opened(1, t), 1).contains(&F24.to_string()));
     }
 
     #[test]
@@ -3330,6 +3803,58 @@ mod tests {
             let out = b.mdm(1.1, &[answer]);
             assert_eq!(to_app(&out), [answer], "{modem:?}");
             assert!(!out.iter().any(|o| matches!(o, Out::ModemEvent(_, Event::VersionRewritten { .. }))));
+        }
+    }
+
+    /// What VarAC gets when it asks a modem that answers `answer`.
+    fn version_told(modem: Option<Modem>, reply: VersionReply, program: Option<&str>, answer: &str) -> String {
+        let fx = Fixups::default();
+        let specs = vec![ModemSpec { name: "My modem".into(), modem, fx: fx.clone(), listen: true }];
+        let mut b = Bench { core: Core::with_modems(fx, specs, 0), t0: Instant::now() };
+        b.core.set_version_replies(&[reply]);
+        if let Some(p) = program {
+            b.core.set_program_version(0, p.into());
+        }
+        b.open_modem(0.0);
+        b.mdm(0.01, &["OK", answer]); // the mux's own question
+        b.app(1.0, "VERSION");
+        let told = to_app(&b.mdm(1.1, &[answer]));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(b.core.status(b.at(1.2)).modems[0].version.as_deref(), Some(answer), "the status page keeps its own");
+        told[0].clone()
+    }
+
+    const MERCURY: &str = "VARA version 4.9.0 registered";
+
+    #[test]
+    fn version_vara_compatible() {
+        let hf = || VersionReply::Compatible("HF v4.9.3".into());
+        let told = |m, a| version_told(Some(m), hf(), None, a);
+        assert_eq!(told(Modem::Data2G, "VERSION Data2G 1.0.0-beta1"), "VERSION VARA HF v4.9.3 compatible (Data2G 1.0.0-beta1)");
+        assert_eq!(told(Modem::Other, "VERSION Aether HF 0.3.0-beta.18"), "VERSION VARA HF v4.9.3 compatible (Aether HF 0.3.0-beta.18)");
+        assert_eq!(told(Modem::Other, "VERSION ARDOP_WIN_1.9.5.621"), "VERSION VARA HF v4.9.3 compatible (ARDOP_WIN_1.9.5.621)");
+        // An answer with only a number gets the modem's name in the config.
+        assert_eq!(told(Modem::Other, "VERSION 1.2"), "VERSION VARA HF v4.9.3 compatible (My modem 1.2)");
+        assert_eq!(told(Modem::Other, "VERSION"), "VERSION VARA HF v4.9.3 compatible (My modem)");
+        let fm = VersionReply::Compatible("FM v4.4.3".into());
+        assert_eq!(version_told(Some(Modem::Other), fm, None, "VERSION Some FM 1.0"), "VERSION VARA FM v4.4.3 compatible (Some FM 1.0)");
+        // Mercury's real version comes from its program; without it, only its name.
+        let p = Some("Rhizomatica Mercury Version 1.9.24 (git 1b13fab1)");
+        assert_eq!(version_told(Some(Modem::Mercury), hf(), p, MERCURY), "VERSION VARA HF v4.9.3 compatible (Mercury 1.9.24)");
+        assert_eq!(version_told(None, hf(), None, MERCURY), "VERSION VARA HF v4.9.3 compatible (Mercury)");
+    }
+
+    #[test]
+    fn version_own_and_genuine_vara() {
+        for (m, a) in [(Modem::Mercury, MERCURY), (Modem::Data2G, "VERSION Data2G 1.0.0-beta1"), (Modem::Other, "VERSION Aether HF 0.3.0-beta.18")] {
+            assert_eq!(version_told(Some(m), VersionReply::Own, None, a), a);
+        }
+        for a in ["VERSION VARA HF v4.9.2", "VERSION VARA FM v4.4.3"] {
+            for m in [Some(Modem::Vara), None, Some(Modem::Other)] {
+                for r in [VersionReply::Own, VersionReply::Compatible("HF v4.9.3".into()), VersionReply::AsBefore] {
+                    assert_eq!(version_told(m, r, None, a), a);
+                }
+            }
         }
     }
 
@@ -3621,6 +4146,360 @@ mod tests {
         mdm_n(&mut b, 0, 31.0, &["PTT OFF"]);
         assert_eq!(to_modem_n(&b.core.tick(b.at(34.1)), 1), ["LISTEN ON"]);
         assert_eq!(b.core.state(), State::Idle);
+    }
+
+    // ---------------------------------------------------- K1-K4 (dev-notes/aether-kiss-plan.md)
+
+    const KF: [u8; 6] = [0xC0, 0x01, b'h', b'i', b'!', 0xC0];
+
+    fn kiss_to(out: &[Out], m: usize) -> Vec<Vec<u8>> {
+        out.iter()
+            .filter_map(|o| match o {
+                Out::ToModem(i, Port::Kiss, b) if *i == m => Some(b.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Trimode, both listening, and a call that Mercury (not the TX modem) has answered.
+    fn session_on_the_other_modem() -> Bench {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        mdm_n(&mut b, 1, 5.0, &["PENDING"]);
+        mdm_n(&mut b, 1, 8.0, &["CONNECTED N1CALL N0CALL 500"]);
+        assert_eq!(b.core.state(), State::Connected);
+        b
+    }
+
+    #[test]
+    fn k1_a_broadcast_in_two_keydowns_keeps_the_others_paused() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        assert_eq!(to_modem_n(&b.core.app_kiss(b.at(20.0), &KF), 1), ["LISTEN OFF"]);
+        mdm_n(&mut b, 0, 20.1, &["PTT ON"]);
+        mdm_n(&mut b, 0, 44.1, &["PTT OFF"]);
+        // The second keydown, 2 s later: no LISTEN ON at the end of the first one's guard time.
+        assert!(to_modem_n(&mdm_n(&mut b, 0, 46.1, &["PTT ON"]), 1).is_empty());
+        assert!(to_modem_n(&b.core.tick(b.at(47.2)), 1).is_empty(), "still keyed");
+        assert!(to_modem_n(&b.core.tick(b.at(54.0)), 1).is_empty(), "still keyed");
+        mdm_n(&mut b, 0, 55.0, &["PTT OFF"]);
+        assert!(to_modem_n(&b.core.tick(b.at(57.9)), 1).is_empty(), "guard time");
+        assert_eq!(to_modem_n(&b.core.tick(b.at(58.1)), 1), ["LISTEN ON"]);
+        // Later keydowns are not part of it.
+        assert!(to_modem_n(&mdm_n(&mut b, 0, 60.0, &["PTT ON"]), 1).is_empty());
+        assert_eq!(b.core.bcast_until, None);
+    }
+
+    #[test]
+    fn k1_the_longest_pause_counts_from_the_last_keydown() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        b.core.app_kiss(b.at(20.0), &KF);
+        // The modem waits 50 s for a clear channel, then keys for 20 s: past 60 s from the frame.
+        mdm_n(&mut b, 0, 70.0, &["PTT ON"]);
+        assert!(to_modem_n(&b.core.tick(b.at(81.0)), 1).is_empty(), "keyed");
+        assert_eq!(b.core.next_deadline(), Some(b.at(130.0)));
+        // Its PTT OFF never comes: the others listen again 60 s after the keydown.
+        assert_eq!(to_modem_n(&b.core.tick(b.at(130.0)), 1), ["LISTEN ON"]);
+    }
+
+    #[test]
+    fn k1_a_call_after_a_broadcast_is_not_more_of_it() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        b.core.app_kiss(b.at(20.0), &KF);
+        mdm_n(&mut b, 0, 20.1, &["PTT ON"]);
+        mdm_n(&mut b, 0, 26.0, &["PTT OFF"]);
+        b.app(27.0, "CONNECT N0CALL N1CALL");
+        mdm_n(&mut b, 0, 27.2, &["PTT ON"]);
+        assert_eq!(b.core.bcast_until, None);
+    }
+
+    #[test]
+    fn k2_a_frame_waits_for_another_modems_session_and_its_guard_time() {
+        let mut b = session_on_the_other_modem();
+        let out = b.core.app_kiss(b.at(20.0), &KF);
+        assert!(kiss_to(&out, 0).is_empty() && kiss_to(&out, 1).is_empty());
+        assert!(has(&out, |e| matches!(e, Event::BroadcastHeld { bytes: 3, waiting: 1 })));
+        assert!(!has(&out, |e| matches!(e, Event::Broadcast { .. })), "counted when it is sent");
+        // A setting doesn't key: it passes at once.
+        let p = [0xC0, 0x02, 63, 0xC0];
+        assert_eq!(kiss_to(&b.core.app_kiss(b.at(21.0), &p), 0), [p.to_vec()]);
+        let out = mdm_n(&mut b, 1, 30.0, &["DISCONNECTED"]);
+        assert!(kiss_to(&out, 0).is_empty());
+        // One more in the guard time waits too, and goes out after the first.
+        let second = [0xC0, 0x00, b'2', 0xC0];
+        assert!(kiss_to(&b.core.app_kiss(b.at(31.0), &second), 0).is_empty());
+        assert!(kiss_to(&b.core.tick(b.at(32.9)), 0).is_empty());
+        assert_eq!(b.core.next_deadline(), Some(b.at(33.0)));
+        let out = b.core.tick(b.at(33.0));
+        assert_eq!(kiss_to(&out, 0), [KF.to_vec(), second.to_vec()]);
+        assert!(has(&out, |e| matches!(e, Event::HeldBroadcastsSent { frames: 2 })));
+        assert_eq!(to_modem_n(&out, 0), ["LISTEN ON"], "the TX modem");
+        assert_eq!(to_modem_n(&out, 1), ["LISTEN OFF"], "the other one, on since before its session, stops for the broadcast");
+        // Its PENDING (VARA) is the broadcast, not a call.
+        mdm_n(&mut b, 0, 33.1, &["PENDING", "PTT ON"]);
+        assert_eq!(b.core.state(), State::Idle);
+        mdm_n(&mut b, 0, 39.0, &["PTT OFF", "CANCELPENDING"]);
+        assert_eq!(to_modem_n(&b.core.tick(b.at(42.1)), 1), ["LISTEN ON"]);
+        // Nothing waits any more.
+        assert_eq!(kiss_to(&b.core.app_kiss(b.at(50.0), &KF), 0), [KF.to_vec()]);
+    }
+
+    #[test]
+    fn k2_waits_until_the_session_modem_has_unkeyed() {
+        let mut b = session_on_the_other_modem();
+        b.core.app_kiss(b.at(20.0), &KF);
+        mdm_n(&mut b, 1, 30.0, &["DISCONNECTED", "PTT ON"]);
+        assert!(kiss_to(&b.core.tick(b.at(33.1)), 0).is_empty(), "Mercury is still keyed");
+        assert!(b.core.next_deadline().unwrap() > b.at(33.1), "no busy loop");
+        mdm_n(&mut b, 1, 35.0, &["PTT OFF"]);
+        assert!(kiss_to(&b.core.tick(b.at(37.9)), 0).is_empty());
+        assert_eq!(kiss_to(&b.core.tick(b.at(38.0)), 0).len(), 1);
+    }
+
+    #[test]
+    fn k2_a_session_on_the_tx_modem_holds_nothing() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        mdm_n(&mut b, 0, 5.0, &["PENDING", "CONNECTED N1CALL N0CALL 500"]);
+        assert_eq!(kiss_to(&b.core.app_kiss(b.at(20.0), &KF), 0), [KF.to_vec()]);
+        mdm_n(&mut b, 0, 30.0, &["DISCONNECTED"]);
+        assert_eq!(kiss_to(&b.core.app_kiss(b.at(31.0), &KF), 0).len(), 1, "nor its guard time, as before");
+    }
+
+    #[test]
+    fn k2_a_call_out_in_the_guard_time_comes_first() {
+        let mut b = session_on_the_other_modem();
+        b.core.app_kiss(b.at(20.0), &KF);
+        mdm_n(&mut b, 1, 30.0, &["DISCONNECTED"]);
+        b.app(31.0, "CONNECT N0CALL N1CALL");
+        assert!(kiss_to(&b.core.tick(b.at(35.0)), 0).is_empty());
+        mdm_n(&mut b, 0, 40.0, &["DISCONNECTED"]);
+        assert_eq!(kiss_to(&b.core.tick(b.at(43.0)), 0).len(), 1);
+    }
+
+    #[test]
+    fn k2_limits_16_frames_and_10_minutes() {
+        let mut b = session_on_the_other_modem();
+        let frame = |i: u8| [0xC0, 0x00, i, 0xC0];
+        for i in 0..16 {
+            b.core.app_kiss(b.at(20.0 + f64::from(i)), &frame(i));
+        }
+        let out = b.core.app_kiss(b.at(40.0), &frame(16));
+        assert!(has(&out, |e| matches!(e, Event::BroadcastDropped { reason: "too many are waiting", .. })));
+        // Frame 0 is gone. Frames 1 to 15 have waited 10 minutes at 621 to 635 s, frame 16 at 640 s.
+        let out = b.core.tick(b.at(621.0));
+        assert!(has(&out, |e| matches!(e, Event::BroadcastDropped { reason: "it waited 10 minutes", .. })));
+        assert_eq!(b.core.next_deadline(), Some(b.at(622.0)));
+        mdm_n(&mut b, 1, 630.5, &["DISCONNECTED"]);
+        assert_eq!(kiss_to(&b.core.tick(b.at(633.5)), 0), [frame(14).to_vec(), frame(15).to_vec(), frame(16).to_vec()]);
+    }
+
+    #[test]
+    fn k2_a_frame_goes_to_the_tx_modem_of_the_moment_it_is_sent() {
+        let mut b = session_on_the_other_modem();
+        b.core.app_kiss(b.at(20.0), &KF);
+        b.core.set_tx_modem(b.at(21.0), "Mercury").unwrap();
+        mdm_n(&mut b, 1, 30.0, &["DISCONNECTED"]);
+        let out = b.core.tick(b.at(33.0));
+        assert_eq!((kiss_to(&out, 0).len(), kiss_to(&out, 1).len()), (0, 1));
+    }
+
+    #[test]
+    fn k2_dropped_when_varac_leaves() {
+        let mut b = session_on_the_other_modem();
+        b.core.app_kiss(b.at(20.0), &KF);
+        let out = b.core.app_cmd_closed(b.at(21.0));
+        assert!(has(&out, |e| matches!(e, Event::BroadcastDropped { reason: "VarAC's connection closed", .. })));
+        mdm_n(&mut b, 1, 30.0, &["DISCONNECTED"]);
+        assert!(kiss_to(&b.core.tick(b.at(40.0)), 0).is_empty());
+    }
+
+    #[test]
+    fn k2_sent_after_a_session_closed_by_the_operator() {
+        let mut b = session_on_the_other_modem();
+        b.core.app_kiss(b.at(20.0), &KF);
+        b.core.force_disconnect(b.at(25.0));
+        b.core.force_disconnect(b.at(26.0));
+        assert_eq!(b.core.state(), State::Idle);
+        let due = b.core.next_deadline().unwrap();
+        assert!(due <= b.at(29.0), "a timer is set");
+        // Run the timers as the proxy does.
+        let mut sent = 0;
+        while let Some(t) = b.core.next_deadline().filter(|&t| t < b.at(60.0)) {
+            sent += kiss_to(&b.core.tick(t), 0).len();
+            if sent > 0 {
+                break;
+            }
+        }
+        assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn k3_listen_off_again_after_chat_on() {
+        let mut b = trimode_bench();
+        // VarAC isn't listening yet: Mercury is told LISTEN OFF again after CHAT ON.
+        assert_eq!(to_modem_n(&b.app(1.0, "CHAT ON"), 1), ["CHAT ON", "LISTEN OFF"]);
+        b.app(2.0, "LISTEN ON");
+        assert_eq!(to_modem_n(&b.app(3.0, "CHAT ON"), 1), ["CHAT ON"], "it should listen");
+        // During a session on Mercury, the TX modem must stay quiet.
+        mdm_n(&mut b, 1, 5.0, &["PENDING", "CONNECTED N1CALL N0CALL 500"]);
+        assert_eq!(to_modem_n(&b.app(6.0, "CHAT ON"), 0), ["CHAT ON", "LISTEN OFF"]);
+        assert!(!to_modem_n(&b.app(7.0, "CHAT OFF"), 0).contains(&"LISTEN OFF".to_string()));
+    }
+
+    #[test]
+    fn k3_without_trimode_the_other_modem_stays_off() {
+        let fx = Fixups { broadcast_mode: -1, ..Fixups::default() };
+        let spec = |n: &str, listen| ModemSpec { name: n.into(), modem: Some(Modem::Vara), fx: fx.clone(), listen };
+        let mut b = Bench { core: Core::with_modems(fx.clone(), vec![spec("A", true), spec("B", false)], 0), t0: Instant::now() };
+        b.core.modem_cmd_opened(0, b.at(0.0));
+        b.core.modem_cmd_opened(1, b.at(0.0));
+        b.core.app_cmd_reset(b.at(0.1));
+        let out = b.app(1.0, "CHAT ON");
+        assert_eq!(to_modem_n(&out, 0), ["CHAT ON"]);
+        assert_eq!(to_modem_n(&out, 1), ["CHAT ON", "LISTEN OFF"]);
+    }
+
+    #[test]
+    fn k4_settings_dont_pause_the_others_and_ackmode_does() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        let settings = [0xC0, 0x01, 50, 0xC0, 0xC0, 0x02, 63, 0xC0, 0xC0, 0x03, 10, 0xC0];
+        let out = b.core.app_kiss(b.at(2.0), &settings);
+        assert!(to_modem_n(&out, 1).is_empty());
+        assert!(!has(&out, |e| matches!(e, Event::Broadcast { .. })));
+        assert_eq!(kiss_to(&out, 0).concat(), settings, "passed on unchanged");
+        let ack = [0xC0, 0x0C, 0, 1, b'x', b'y', 0xC0];
+        let out = b.core.app_kiss(b.at(3.0), &ack);
+        assert_eq!(to_modem_n(&out, 1), ["LISTEN OFF"]);
+        assert!(has(&out, |e| matches!(e, Event::Broadcast { bytes: 2 })));
+        assert_eq!(kiss_to(&out, 0), [ack.to_vec()]);
+    }
+
+    #[test]
+    fn k4_a_frame_cut_in_two_pauses_once_and_goes_out_whole() {
+        let mut b = trimode_bench();
+        b.app(1.0, "LISTEN ON");
+        assert!(b.core.app_kiss(b.at(2.0), &KF[..3]).is_empty());
+        let out = b.core.app_kiss(b.at(2.1), &KF[3..]);
+        assert_eq!(to_modem_n(&out, 1), ["LISTEN OFF"]);
+        assert_eq!(kiss_to(&out, 0), [KF.to_vec()]);
+        // A new KISS connection doesn't finish the old one's frame.
+        b.core.app_kiss(b.at(3.0), &KF[..3]);
+        b.core.app_kiss_opened();
+        assert_eq!(kiss_to(&b.core.app_kiss(b.at(4.0), &KF), 0), [KF.to_vec()]);
+    }
+
+    // -------------------------------------------------- timers that must not stay in the past
+
+    /// The TX modem A doesn't listen when it isn't the TX modem; B does. Trimode with A as the
+    /// TX modem, but not with B.
+    fn trimode_until_b_is_tx() -> Bench {
+        let fx = Fixups { broadcast_mode: -1, ..Fixups::default() };
+        let spec = |n: &str, listen| ModemSpec { name: n.into(), modem: Some(Modem::Vara), fx: fx.clone(), listen };
+        let mut b = Bench { core: Core::with_modems(fx.clone(), vec![spec("A", false), spec("B", true)], 0), t0: Instant::now() };
+        b.core.modem_cmd_opened(0, b.at(0.0));
+        b.core.modem_cmd_opened(1, b.at(0.0));
+        b.core.app_cmd_reset(b.at(0.1));
+        b.app(0.2, "MYCALL N0CALL");
+        b.app(1.0, "LISTEN ON");
+        b
+    }
+
+    /// Run the timers as the proxy does, up to `until`: a timer left in the past would make the
+    /// station loop spin.
+    fn run_timers(b: &mut Bench, until: f64) {
+        while let Some(t) = b.core.next_deadline().filter(|&t| t <= b.at(until)) {
+            b.core.tick(t);
+            let next = b.core.next_deadline();
+            assert!(next.is_none_or(|n| n > t), "the timer at {:?} stays in the past", t.duration_since(b.t0));
+        }
+    }
+
+    #[test]
+    fn no_stale_guard_time_after_a_tx_change() {
+        let mut b = trimode_until_b_is_tx();
+        mdm_n(&mut b, 0, 5.0, &["PENDING"]);
+        mdm_n(&mut b, 0, 10.0, &["CANCELPENDING"]);
+        assert!(b.core.relisten_at.is_some() && b.core.tail.is_some());
+        b.core.set_tx_modem(b.at(11.0), "B").unwrap();
+        assert!(!b.core.trimode());
+        run_timers(&mut b, 200.0);
+    }
+
+    #[test]
+    fn no_stale_broadcast_pause_after_a_tx_change() {
+        let mut b = trimode_until_b_is_tx();
+        b.app(5.0, "CQFRAME N0CALL-9 500");
+        assert!(b.core.bcast_until.is_some());
+        b.core.set_tx_modem(b.at(6.0), "B").unwrap();
+        run_timers(&mut b, 200.0);
+    }
+
+    #[test]
+    fn no_stale_session_tail_after_a_tx_change() {
+        let mut b = trimode_until_b_is_tx();
+        mdm_n(&mut b, 0, 5.0, &["PENDING"]);
+        mdm_n(&mut b, 0, 10.0, &["CANCELPENDING", "PTT ON"]);
+        run_timers(&mut b, 20.0);
+        assert!(b.core.relisten_at.is_none() && b.core.tail.as_ref().is_some_and(|t| t.keyed));
+        b.core.set_tx_modem(b.at(20.0), "B").unwrap();
+        run_timers(&mut b, 200.0);
+    }
+
+    #[test]
+    fn no_timer_stays_in_the_past_whatever_the_order() {
+        // Every mix of events, in a repeatable random order.
+        let mut seed = 1u32;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        let modem = ["PENDING", "CANCELPENDING", "CONNECTED N1CALL N0CALL 500", "DISCONNECTED", "PTT ON", "PTT OFF",
+            "BUSY ON", "BUSY OFF", "BUFFER 0", "BUFFER 50", "BITRATE (3) 321 BPS", "OK", "WRONG"];
+        let app = ["LISTEN ON", "LISTEN OFF", "CONNECT N0CALL N1CALL", "DISCONNECT", "ABORT", "CQFRAME N0CALL-9 500", "CHAT ON", "BW500"];
+        let kinds = [Modem::Vara, Modem::Mercury, Modem::Data2G];
+        for _ in 0..300 {
+            let fx = Fixups::default();
+            let specs = (0..2 + pick(2))
+                .map(|i| ModemSpec { name: format!("m{i}"), modem: Some(kinds[pick(3)]), fx: fx.clone(), listen: pick(2) == 0 })
+                .collect::<Vec<_>>();
+            let n = specs.len();
+            let mut b = Bench { core: Core::with_modems(fx, specs, 0), t0: Instant::now() };
+            for m in 0..n {
+                b.core.modem_cmd_opened(m, b.at(0.0));
+            }
+            b.core.app_cmd_reset(b.at(0.1));
+            b.app(0.2, "LISTEN ON");
+            let mut s = 1.0;
+            for _ in 0..80 {
+                s += [0.1, 0.7, 2.0, 5.0, 40.0][pick(5)];
+                run_timers(&mut b, s);
+                let (m, t) = (pick(n), b.at(s));
+                match pick(12) {
+                    0..=5 => drop(mdm_n(&mut b, m, s, &[modem[pick(modem.len())]])),
+                    6 | 7 => drop(b.app(s, app[pick(app.len())])),
+                    8 => drop(b.core.app_kiss(t, &KF)),
+                    9 => drop(b.core.set_tx_modem(t, &format!("m{m}"))),
+                    10 => drop(b.core.app_data(t, b"\x00\x02hi")),
+                    _ => match pick(4) {
+                        0 => drop(b.core.force_disconnect(t)),
+                        1 => {
+                            b.core.modem_cmd_closed(m, t);
+                            b.core.modem_cmd_opened(m, t);
+                        }
+                        2 => {
+                            b.core.app_cmd_closed(t);
+                            b.core.app_cmd_reset(t);
+                        }
+                        _ => {}
+                    },
+                }
+            }
+            run_timers(&mut b, s + 2000.0);
+        }
     }
 
     #[test]

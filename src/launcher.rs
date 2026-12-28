@@ -21,6 +21,11 @@ use crate::hub::{unix_now, Hub, Level};
 
 /// How long to wait for the modem's command port after starting it before warning.
 const PORT_WARN_SECS: f64 = 60.0;
+/// How often the keeper looks at the ARDOP modems it starts again (`Launcher::keep`).
+const KEEP_EVERY: Duration = Duration::from_secs(3);
+/// The keeper gives up on a modem started this many times within `KEEP_WINDOW`.
+const KEEP_MAX_STARTS: usize = 5;
+const KEEP_WINDOW: f64 = 120.0;
 /// How long a probe of the command port may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -239,8 +244,18 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($want -co
 
 /// Which of these programs are running now (their paths, as found). With `arg`, only those
 /// whose command line has it (a Data2G started with this callsign's `--config` file).
-#[cfg(windows)]
 pub fn running_programs(paths: &[PathBuf], arg: Option<&str>) -> Vec<String> {
+    let arg = arg.map(|a| a.to_lowercase());
+    running_command_lines(paths)
+        .into_iter()
+        .filter(|(_, cmdline)| arg.as_ref().is_none_or(|a| cmdline.to_lowercase().contains(a.as_str())))
+        .map(|(path, _)| path)
+        .collect()
+}
+
+/// The running processes of these programs: (path, command line).
+#[cfg(windows)]
+fn running_command_lines(paths: &[PathBuf]) -> Vec<(String, String)> {
     use std::os::windows::process::CommandExt;
     const PS: &str = r#"
 $want = $env:MUX_PATHS -split '\|'
@@ -256,20 +271,23 @@ Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ($want -co
     else {
         return Vec::new();
     };
-    let arg = arg.map(|a| a.to_lowercase());
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|l| {
             let (path, cmdline) = l.trim().split_once('\t').unwrap_or((l.trim(), ""));
-            let wanted = arg.as_ref().is_none_or(|a| cmdline.to_lowercase().contains(a.as_str()));
-            (wanted && !path.is_empty()).then(|| path.to_string())
+            (!path.is_empty()).then(|| (path.to_string(), cmdline.to_string()))
         })
         .collect()
 }
 
 #[cfg(not(windows))]
-pub fn running_programs(_paths: &[PathBuf], _arg: Option<&str>) -> Vec<String> {
+fn running_command_lines(_paths: &[PathBuf]) -> Vec<(String, String)> {
     Vec::new()
+}
+
+/// Does this command line give one of these ports as an argument of its own?
+fn names_port(cmdline: &str, ports: &[u16]) -> bool {
+    cmdline.split_whitespace().any(|w| w.trim_matches('"').parse().is_ok_and(|n: u16| ports.contains(&n)))
 }
 
 #[cfg(windows)]
@@ -394,6 +412,22 @@ async fn answers(host: &str, port: u16) -> bool {
     )
 }
 
+/// Is the modem up? For most, something answers on its command port. Not for ARDOP:
+/// ARDOP_Win takes a connection that opens and closes for a host leaving, and exits (seen on
+/// the bench, 2026-12-21). So for ARDOP, its program running (by path) is the answer. One
+/// ardopcf.exe can serve several callsigns, each with its own process and its port on the
+/// command line: a process with a port of `others` (that program's other modems) isn't this one.
+async fn is_up(p: &Program, others: &[u16]) -> bool {
+    if p.kind == ModemType::Ardop {
+        let path = PathBuf::from(p.path.replace('/', "\\"));
+        let others = others.to_vec();
+        return tokio::task::spawn_blocking(move || running_command_lines(&[path]).iter().any(|(_, c)| !names_port(c, &others)))
+            .await
+            .unwrap_or(false);
+    }
+    answers(&p.host, p.cmd_port).await
+}
+
 /// The file given with `--config FILE` (or `--config=FILE`) in a program's arguments, quotes
 /// taken off.
 use crate::modemsettings::config_arg;
@@ -512,6 +546,12 @@ impl Launcher {
         self.programs.iter().find(|p| p.station == station && p.modem == modem)
     }
 
+    /// The command ports of the other modems with the same program file.
+    fn other_ports(&self, p: &Program) -> Vec<u16> {
+        let path = |p: &Program| p.path.replace('/', "\\").to_lowercase();
+        self.programs.iter().filter(|o| path(o) == path(p) && o.cmd_port != p.cmd_port).map(|o| o.cmd_port).collect()
+    }
+
     /// At mux start-up, before the stations connect: start every `start_with_mux` modem whose
     /// command port doesn't answer.
     pub async fn start_all(&self) {
@@ -525,6 +565,67 @@ impl Launcher {
                 Err(e) => warn!("{}: {e}", p.station),
             }
         }
+    }
+
+    /// The modems the keeper starts again: ARDOP with "Start with the mux". ARDOP_Win exits a
+    /// few seconds after its host connection closes (seen on the bench, 2026-12-21), so a
+    /// lost connection or a mux restart would leave the station without it.
+    fn kept(&self) -> impl Iterator<Item = &Arc<Program>> {
+        self.programs.iter().filter(|p| p.start_with_mux && p.kind == ModemType::Ardop && is_local(&p.host))
+    }
+
+    /// Start the kept modems again when they are gone: the mux isn't connected, nothing
+    /// answers on the command port, and the mux isn't starting one already. A modem started
+    /// `KEEP_MAX_STARTS` times within `KEEP_WINDOW` is left alone (it fails at start-up), with a
+    /// warning. Runs until aborted (`Keeper`, dropped when the run ends).
+    pub fn keep(self: &Arc<Self>) -> Keeper {
+        let me = self.clone();
+        Keeper(tokio::spawn(async move {
+            if me.kept().next().is_none() {
+                return;
+            }
+            let mut starts: std::collections::HashMap<String, Vec<f64>> = std::collections::HashMap::new();
+            let mut given_up: std::collections::HashSet<String> = std::collections::HashSet::new();
+            loop {
+                tokio::time::sleep(KEEP_EVERY).await;
+                for p in me.kept() {
+                    let key = format!("{}/{}", p.station, p.modem);
+                    if given_up.contains(&key) {
+                        continue;
+                    }
+                    let busy = {
+                        let mut g = p.lock();
+                        reap(&mut g);
+                        matches!(&*g, ProgState::Starting | ProgState::Running { .. })
+                    };
+                    if busy || matches!(me.hub.modem_state(&p.station, &p.modem), Some((true, _))) {
+                        continue;
+                    }
+                    if is_up(p, &me.other_ports(p)).await {
+                        continue; // still closing, or started by hand
+                    }
+                    let now = unix_now();
+                    let recent = starts.entry(key.clone()).or_default();
+                    recent.retain(|t| now - t < KEEP_WINDOW);
+                    if recent.len() >= KEEP_MAX_STARTS {
+                        given_up.insert(key);
+                        let text = format!(
+                            "{} was started {KEEP_MAX_STARTS} times in {KEEP_WINDOW:.0} s and keeps exiting: not started again (use Start on the status page)",
+                            p.modem
+                        );
+                        warn!("{}: {text}", p.station);
+                        me.hub.push(&p.station, Level::Warn, text);
+                        continue;
+                    }
+                    recent.push(now);
+                    match me.start(&p.station, &p.modem).await {
+                        Ok(msg) => info!("{}: {msg} (it had exited)", p.station),
+                        Err(StartError::Refused(_)) => {}
+                        Err(e) => warn!("{}: {e}", p.station),
+                    }
+                }
+            }
+        }))
     }
 
     /// Close every modem program of the configuration that is running, whether the mux
@@ -581,8 +682,11 @@ impl Launcher {
         if let Some((true, _)) = self.hub.modem_state(station, modem) {
             return refuse(&p, format!("the mux is connected to {modem}, so it is running"));
         }
-        if answers(&p.host, p.cmd_port).await {
-            return refuse(&p, format!("something already answers on its command port {}", p.cmd_port));
+        if is_up(&p, &self.other_ports(&p)).await {
+            return refuse(&p, match p.kind {
+                ModemType::Ardop => format!("{} is running already", p.path),
+                _ => format!("something already answers on its command port {}", p.cmd_port),
+            });
         }
         if p.kind == ModemType::Data2g && p.clear_sound_devices {
             // Opt-in (`clear_sound_devices`): Data2G can hang if a saved sound device
@@ -615,6 +719,21 @@ impl Launcher {
     }
 }
 
+/// The keeper's task (`Launcher::keep`): stopped when dropped, or with `stop`.
+pub struct Keeper(tokio::task::JoinHandle<()>);
+
+impl Keeper {
+    pub fn stop(&self) {
+        self.0.abort();
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// Follow a program the mux started: report when the mux reaches its command port (or a
 /// warning if it hasn't after a minute), and when it exits. It is not restarted.
 async fn watch(p: Arc<Program>, hub: Arc<Hub>, since: f64) {
@@ -632,11 +751,12 @@ async fn watch(p: Arc<Program>, hub: Arc<Hub>, since: f64) {
         };
         if let Some(code) = exited {
             let code = code.map(|c| c.to_string()).unwrap_or_else(|| "none".into());
-            let text = format!(
-                "{} exited (code {code}) after {:.0} s; not restarted (use Start on the status page)",
-                p.modem,
-                unix_now() - since
-            );
+            let again = if p.start_with_mux && p.kind == ModemType::Ardop {
+                "while the mux runs, it starts it again (ARDOP_Win closes when its host connection does)"
+            } else {
+                "not restarted (use Start on the status page)"
+            };
+            let text = format!("{} exited (code {code}) after {:.0} s; {again}", p.modem, unix_now() - since);
             info!("{}: {text}", p.station);
             hub.push(&p.station, if connected { Level::Info } else { Level::Warn }, text);
             return;
@@ -704,7 +824,9 @@ mod tests {
             args: args.into(),
             start_with_mux: true,
             clear_sound_devices: false,
+            burst_call: false,
             settings_file: None,
+            band: None,
             fixups: None,
         };
         Station {
@@ -716,6 +838,8 @@ mod tests {
             modems: vec![(m, Fixups::default())],
             tx: 0,
             relisten_guard_secs: None,
+            rig: None,
+            version_replies: vec![Default::default()],
         }
     }
 
@@ -782,6 +906,48 @@ mod tests {
         assert_eq!((s.state, s.exit_code), ("exited", Some(7)));
         tokio::time::sleep(Duration::from_millis(1500)).await; // the watcher reports it
         assert!(hub.events_after(0, 10).iter().any(|e| e.text.contains("exited (code 7)")), "{:?}", hub.events_after(0, 10));
+    }
+
+    #[test]
+    fn ports_on_a_command_line() {
+        assert!(names_port(r#""C:\ham radio\ardopcf.exe" -G 8599 8600 0 0"#, &[8600]));
+        assert!(names_port(r"C:\A\ARDOP_Win.exe TCPIP 18900 127.0.0.1", &[18900, 19000]));
+        // A longer number holding the port isn't it; no arguments, no port.
+        assert!(!names_port("ardopcf 18600 0 0", &[8600]));
+        assert!(!names_port(r#""C:\ham radio\ardopcf.exe""#, &[8600]) && !names_port("ardopcf 8600 0 0", &[]));
+    }
+
+    /// Two callsigns with one ardopcf.exe, each with its own port in the arguments: the first
+    /// one running must not keep the second from starting.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn one_ardopcf_exe_runs_for_two_stations() {
+        // A copy of cmd.exe stands in for ardopcf, so no other process has its path.
+        let exe = std::env::temp_dir().join(format!("mux-ardopcf-{}.exe", std::process::id()));
+        std::fs::copy(r"C:\Windows\System32\cmd.exe", &exe).unwrap();
+        let ardop = |name: &str, port: u16| {
+            let args = format!(r#"/c "ping -n 9 127.0.0.1 >nul & rem {port} 0 0""#);
+            let mut st = station(Some(exe.to_str().unwrap()), &args, port, "127.0.0.1");
+            st.name = name.into();
+            st.modems[0].0.kind = ModemType::Ardop;
+            st
+        };
+        let stations = [ardop("N0CALL", 18900), ardop("N1CALL", 19000)];
+        let l = Launcher::new(&stations, Arc::new(Hub::new()));
+        l.start("N0CALL", "VARA").await.unwrap();
+        let second = l.start("N1CALL", "VARA").await;
+        // A mux started later finds each station's own copy running.
+        let later = Launcher::new(&stations, Arc::new(Hub::new()));
+        let again = later.start("N0CALL", "VARA").await;
+        for _ in 0..150 {
+            if l.status().iter().all(|s| s.state != "running") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let _ = std::fs::remove_file(&exe);
+        assert!(second.is_ok(), "{second:?}");
+        assert!(again.is_err_and(|e| e.to_string().contains("running already")));
     }
 
     #[cfg(windows)]

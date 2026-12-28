@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair this phone · Modem Multiplexer ({{VERSION}})</title>
+<link rel="stylesheet" href="/mux.css">
+<style>
+main { max-width: 480px; }
+p { margin: 0 0 14px; color: var(--text-2); }
+form { display: grid; gap: 14px; }
+label { display: grid; gap: 4px; font-weight: 600; }
+input[type=text] { width: 100%; }
+#code { font: 650 24px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+button.primary, .button.primary { width: 100%; min-height: 50px; font-size: 16px; }
+/* The other pages don't open until this device is paired. */
+:root[data-view-only] header nav { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>Pair this phone</h1></div>
+  <!--NAV /pair-->
+</header>
+<main>
+  <div class="banner warn" id="err" role="alert" hidden></div>
+  <section id="ask" hidden>
+    <h2 id="title">Let this phone control the station?</h2>
+    <p>It will be able to watch, change the TX modem and force a disconnect. Until it is paired, this page is all it can open.</p>
+    <p class="hint" id="which" hidden>Pairing works only in the browser this page is open in. To use another one, such as Firefox instead of Safari, open <b class="mono" id="here"></b> there and type the code.</p>
+    <form id="form">
+      <label id="code-row">Code shown on the multiplexer's PC<input type="text" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX"></label>
+      <label>Name for this phone<input type="text" id="name" maxlength="40" autocomplete="off"></label>
+      <button class="primary" id="go">Pair this phone</button>
+    </form>
+    <p class="hint" id="how" style="margin:14px 0 0">On the multiplexer's PC, open <b>Phones/Tablets</b> and press <b>Show QR code</b> to get a code.</p>
+  </section>
+  <section id="done" hidden>
+    <h2 id="done-title"></h2>
+    <p id="done-text"></p>
+    <a class="button primary" href="/">Open the status page</a>
+  </section>
+</main>
+<div class="bottom"><!--FOOT--></div>
+<script>
+"use strict";
+/*SHARED*/
+// The code from the QR code is after the # in the address, which is never sent to the mux.
+// Take it out of the address bar and the history at once.
+let scanned = "";
+// "?go": another page was asked for, and the mux sent us here.
+const goOn = location.search === "?go";
+function takeCode() {
+  const h = location.hash.slice(1);
+  if (!h) return;
+  scanned = h;
+  history.replaceState(null, "", location.pathname);
+}
+takeCode();
+
+function fail(text) { $("err").hidden = !text; $("err").textContent = text; }
+function show() {
+  $("ask").hidden = false; $("done").hidden = true;
+  $("code-row").hidden = $("how").hidden = !!scanned;
+  $("which").hidden = !scanned;
+  $("here").textContent = location.host + location.pathname;
+}
+function done(title, text) {
+  $("ask").hidden = true; $("done").hidden = false;
+  $("done-title").textContent = title; $("done-text").textContent = text;
+}
+// Scanned again with this page still open.
+window.addEventListener("hashchange", () => { if (location.hash) { takeCode(); fail(""); show(); } });
+
+const ua = navigator.userAgent;
+$("name").value = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android phone" : "Android tablet") : "";
+
+// What the mux knows of this device, or null: not paired.
+const status = async () => {
+  const r = await fetch("/api/status", { cache: "no-store" });
+  if (r.status === 403) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+};
+
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  fail("");
+  const code = scanned || $("code").value;
+  if (!code.trim()) { fail("Type the code shown on the multiplexer's PC."); $("code").focus(); return; }
+  $("go").disabled = true; $("go").textContent = "Pairing…";
+  try {
+    const j = await post("/api/pair", { code, name: $("name").value });
+    $("code").value = "";
+    // Did the browser keep the cookie?
+    if ((await status())?.phone) done("Paired", `“${j.name}” can now watch and control the station from this browser. Another browser or app on it has to be paired separately.`);
+    else fail("The code was right, but this browser didn't keep the pairing. Allow cookies for this page, leave private browsing, then pair again with a new code.");
+  } catch (e) {
+    fail(`Not paired: ${e.message}.`);
+    // A refused code won't work the second time: type a new one. One that never arrived may.
+    if (!/^can't reach/.test(e.message)) { scanned = ""; show(); }
+  }
+  $("go").disabled = false; $("go").textContent = "Pair this phone";
+});
+
+(async () => {
+  try {
+    const s = await status();
+    if (s) showBuild(s); else $("build").textContent = "Version {{VERSION}}";
+    if (s?.phone && !scanned && goOn) { location.replace("/"); return; }
+    if (s?.local) { done("This is the multiplexer's PC", "It can control everything already. To add a phone, open Phones/Tablets here."); return; }
+    if (s?.phone && !scanned) { done("Paired already", `This phone is “${s.phone}” and can control the station.`); return; }
+  } catch { fail("Can't reach the multiplexer. Is it running, and is this phone on the same network or Tailscale?"); }
+  show();
+})();
+</script>
+</body>
+</html>

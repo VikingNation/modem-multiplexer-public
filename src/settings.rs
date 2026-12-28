@@ -15,7 +15,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-use crate::config::{Config, Fixups, ModemType};
+use crate::config::{Band, Config, Fixups, ModemType, RigCfg, RigType, VersionAnswer, VersionConfig, VARA_FM_VERSIONS, VARA_HF_VERSIONS};
 
 /// One station as the page shows and sends it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +30,9 @@ pub struct StationForm {
     pub listen_kiss_port: Option<u16>,
     pub tx_modem: Option<String>,
     pub relisten_guard_secs: Option<f64>,
+    /// `[station.rig]`; left as it is in the file if not sent.
+    #[serde(default)]
+    pub rig: Option<RigCfg>,
     pub modems: Vec<ModemForm>,
 }
 
@@ -57,9 +60,15 @@ pub struct ModemForm {
     /// Data2G: clear its sound devices before starting it (see `ModemCfg::clear_sound_devices`).
     #[serde(default)]
     pub clear_sound_devices: bool,
+    /// ARDOP: call with BURSTCALL (see `ModemCfg::burst_call`).
+    #[serde(default)]
+    pub burst_call: bool,
     /// The modem's own settings file, when not the catalog's usual one (`ModemCfg::settings_file`).
     #[serde(default)]
     pub settings_file: Option<String>,
+    /// HF or FM, for the VARA compatible version answer (`ModemCfg::band`).
+    #[serde(default)]
+    pub band: Option<Band>,
     /// Shown only: the fix-ups this modem runs with, and whether it has its own table.
     #[serde(default, skip_deserializing)]
     pub fixups: Option<Fixups>,
@@ -74,6 +83,15 @@ pub struct ConfigForm {
     pub web_enabled: bool,
     pub web_listen: String,
     pub web_theme: String,
+    /// Whether paired devices may connect over the home network, and over Tailscale.
+    pub web_local_network: bool,
+    pub web_tailscale: bool,
+    /// `[updates] check`.
+    pub updates_check: bool,
+    /// `[version]`, and the VARA versions to choose from.
+    pub version: VersionConfig,
+    pub vara_hf_versions: &'static [&'static str],
+    pub vara_fm_versions: &'static [&'static str],
     /// False for the old `[[instance]]` format, which the page can't edit.
     pub editable: bool,
     pub stations: Vec<StationForm>,
@@ -95,6 +113,7 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
                 listen_kiss_port: st.listen_kiss_port,
                 tx_modem: st.tx_modem.clone(),
                 relisten_guard_secs: st.relisten_guard_secs,
+                rig: Some(st.rig.clone().unwrap_or_default()),
                 modems: st
                     .modems
                     .iter()
@@ -112,7 +131,9 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
                         args: m.args.clone(),
                         start_with_mux: m.start_with_mux,
                         clear_sound_devices: m.clear_sound_devices,
+                        burst_call: m.burst_call,
                         settings_file: m.settings_file.clone(),
+                        band: m.band,
                         fixups: Some(m.fixups.clone().unwrap_or_else(|| st_fx.clone())),
                         own_fixups: m.fixups.is_some(),
                     })
@@ -125,6 +146,12 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
         web_enabled: cfg.web.enabled,
         web_listen: cfg.web.listen.clone(),
         web_theme: cfg.web.theme().to_string(),
+        web_local_network: cfg.web.local_network,
+        web_tailscale: cfg.web.tailscale(),
+        updates_check: cfg.updates.check,
+        version: cfg.version.clone(),
+        vara_hf_versions: &VARA_HF_VERSIONS,
+        vara_fm_versions: &VARA_FM_VERSIONS,
         editable: cfg.instances.is_empty() && !cfg.stations.is_empty(),
         stations,
     })
@@ -137,8 +164,72 @@ pub struct Saved {
     pub changed: bool,
 }
 
-/// Apply the form to the file's text. Errors if the result wouldn't load.
+/// Apply the stations' form to the file's text. Errors if the result wouldn't load.
+#[cfg(test)]
 pub fn edit(text: &str, form: &[StationForm]) -> Result<String> {
+    edit_with(text, form, None)
+}
+
+/// `[version]` as in the form. With no answer chosen the table is left as it is.
+fn edit_version(doc: &mut DocumentMut, v: &VersionConfig) -> Result<()> {
+    let Some(answer) = v.answer else { return Ok(()) };
+    if doc.get("version").is_none() {
+        let mut t = Table::new();
+        t.decor_mut().set_prefix("\n");
+        // Before the stations: they and what follows them go back in after it.
+        let after: Vec<String> = doc.iter().map(|(k, _)| k.to_string()).skip_while(|k| k != "station").collect();
+        let after: Vec<(String, Item)> = after.into_iter().filter_map(|k| doc.remove(&k).map(|i| (k, i))).collect();
+        doc.insert("version", Item::Table(t));
+        for (k, i) in after {
+            doc.insert(&k, i);
+        }
+    }
+    let t = doc["version"].as_table_mut().context("[version] is not a table")?;
+    let name = match answer {
+        VersionAnswer::Modem => "modem",
+        VersionAnswer::VaraCompatible => "vara-compatible",
+    };
+    set(t, "answer", Some(name.into()), false);
+    for (key, val) in [("vara_hf", &v.vara_hf), ("vara_fm", &v.vara_fm)] {
+        set(t, key, val.as_deref().filter(|s| !s.is_empty()).map(Into::into), false);
+    }
+    Ok(())
+}
+
+/// `[station.rig]` as in the form. A station without the table and without a radio gets none.
+fn edit_rig(st: &mut Table, r: &RigCfg) -> Result<()> {
+    if st.get("rig").is_none() {
+        if r.kind == RigType::None {
+            return Ok(());
+        }
+        let mut t = Table::new();
+        t.decor_mut().set_prefix("\n  ");
+        st.insert("rig", Item::Table(t));
+    }
+    let t = st["rig"].as_table_mut().context("rig is not a [station.rig] table")?;
+    let usual = RigCfg::default();
+    let kind = match r.kind {
+        RigType::None => "none",
+        RigType::Flrig => "flrig",
+        RigType::Hamlib => "hamlib",
+    };
+    let known: Vec<String> = t.iter().map(|(k, _)| k.to_string()).collect();
+    set(t, "type", Some(kind.into()), false);
+    set(t, "host", Some(r.host.trim().into()), r.host.trim() == usual.host);
+    set(t, "port", r.port.map(|p| i64::from(p).into()), false);
+    set(t, "poll_secs", Some(r.poll_secs.into()), r.poll_secs == usual.poll_secs);
+    // New keys are indented like the table.
+    let new: Vec<String> = t.iter().map(|(k, _)| k.to_string()).filter(|k| !known.contains(k)).collect();
+    for k in new {
+        if let Some(mut key) = t.key_mut(&k) {
+            key.leaf_decor_mut().set_prefix("  ");
+        }
+    }
+    Ok(())
+}
+
+/// `edit`, and `[version]` too if given.
+pub fn edit_with(text: &str, form: &[StationForm], version: Option<&VersionConfig>) -> Result<String> {
     let mut doc: DocumentMut = text.parse().context("the config file is not valid TOML")?;
     if doc.contains_key("instance") {
         bail!("this config uses the old [[instance]] format; edit it by hand");
@@ -174,8 +265,14 @@ pub fn edit(text: &str, form: &[StationForm]) -> Result<String> {
         set(t, "listen_kiss_port", sf.listen_kiss_port.map(|p| i64::from(p).into()), false);
         set(t, "tx_modem", sf.tx_modem.as_deref().filter(|s| !s.is_empty()).map(Into::into), false);
         set(t, "relisten_guard_secs", sf.relisten_guard_secs.map(Into::into), false);
+        if let Some(r) = &sf.rig {
+            edit_rig(t, r)?;
+        }
         edit_modems(t, sf, &indents)?;
         list.push(t.clone());
+    }
+    if let Some(v) = version {
+        edit_version(&mut doc, v)?;
     }
     doc.insert("station", Item::ArrayOfTables(list));
     renumber(doc.as_table_mut(), &mut 1);
@@ -245,8 +342,11 @@ fn edit_modems(st: &mut Table, sf: &StationForm, fallback: &(String, String)) ->
         set(&mut t, "args", Some(mf.args.as_str().into()), mf.args.is_empty());
         set(&mut t, "start_with_mux", Some(mf.start_with_mux.into()), !mf.start_with_mux);
         set(&mut t, "clear_sound_devices", Some(mf.clear_sound_devices.into()), !mf.clear_sound_devices);
+        set(&mut t, "burst_call", Some(mf.burst_call.into()), !mf.burst_call);
         let settings_file = mf.settings_file.as_deref().map(str::trim).filter(|s| !s.is_empty());
         set(&mut t, "settings_file", settings_file.map(Into::into), false);
+        let band = mf.band.map(|b| if b == Band::Fm { "fm" } else { "hf" });
+        set(&mut t, "band", band.map(Into::into), false);
         if is_new {
             t.decor_mut().set_prefix(format!("\n{head_indent}"));
             let keys: Vec<String> = t.iter().map(|(k, _)| k.to_string()).collect();
@@ -276,6 +376,7 @@ fn type_name(k: ModemType) -> &'static str {
         ModemType::Mercury => "mercury",
         ModemType::Data2g => "data2g",
         ModemType::GenericVara => "generic-vara",
+        ModemType::Ardop => "ardop",
     }
 }
 
@@ -384,15 +485,34 @@ pub fn set_web_theme(path: &Path, theme: &str) -> Result<Option<String>> {
     edit_web(path, |web| set(web, "theme", Some(theme.into()), false))
 }
 
-/// Change `[web]` (made if missing) with `f`, check the file still loads, and write it after a
-/// backup. Returns the backup's name, or None if nothing changed.
+/// Save which networks paired devices may connect over. Returns the backup's name (None: unchanged).
+pub fn set_web_networks(path: &Path, local_network: bool, tailscale: bool) -> Result<Option<String>> {
+    edit_web(path, |web| {
+        set(web, "local_network", Some(local_network.into()), local_network);
+        set(web, "tailscale", Some(tailscale.into()), false);
+    })
+}
+
+/// Save `[updates] check`. Returns the backup's name (None: unchanged).
+pub fn set_updates_check(path: &Path, on: bool) -> Result<Option<String>> {
+    edit_table(path, "updates", |t| set(t, "check", Some(on.into()), false))
+}
+
 fn edit_web(path: &Path, f: impl FnOnce(&mut Table)) -> Result<Option<String>> {
+    edit_table(path, "web", f)
+}
+
+/// Change the table `name` (made if missing) with `f`, check the file still loads, and write it after a
+/// backup. Returns the backup's name, or None if nothing changed.
+fn edit_table(path: &Path, name: &str, f: impl FnOnce(&mut Table)) -> Result<Option<String>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut doc: DocumentMut = text.parse().context("the config file is not valid TOML")?;
-    if doc.get("web").and_then(Item::as_table).is_none() {
-        doc.insert("web", Item::Table(Table::new()));
+    if doc.get(name).is_none() {
+        let mut t = Table::new();
+        t.decor_mut().set_prefix("\n");
+        doc.insert(name, Item::Table(t));
     }
-    f(doc["web"].as_table_mut().context("[web] is not a table")?);
+    f(doc[name].as_table_mut().with_context(|| format!("[{name}] is not a table"))?);
     let mut out = doc.to_string();
     if text.contains("\r\n") {
         out = out.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -412,9 +532,9 @@ fn edit_web(path: &Path, f: impl FnOnce(&mut Table)) -> Result<Option<String>> {
 
 /// Write the form to the file, after a dated copy of the old one (`mux.multi.toml` ->
 /// `mux.multi.20261210-051500.toml.bak`). The new file goes to a temporary file first.
-pub fn save(path: &Path, form: &[StationForm]) -> Result<Saved> {
+pub fn save(path: &Path, form: &[StationForm], version: Option<&VersionConfig>) -> Result<Saved> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let out = edit(&text, form)?;
+    let out = edit_with(&text, form, version)?;
     if out == text {
         return Ok(Saved { backup: None, changed: false });
     }
@@ -537,6 +657,10 @@ pub async fn test(req: &TestReq) -> TestResult {
         .filter(|l| !l.is_empty())
         .collect();
     r.ok = all_open && !r.reply.is_empty();
+    // ARDOP_Win closes when its host connection does: this test's too.
+    if r.reply.iter().any(|l| l.to_ascii_uppercase().starts_with("VERSION ARDOP_WIN")) {
+        r.note = Some("ARDOP_Win closes when a program that connected to it disconnects, so it closes now, after this test. Start it again (with \"Start with the mux\", the mux does).".into());
+    }
     if r.reply.is_empty() {
         r.note = Some("The command port is open but nothing answered VERSION in 2 s.".into());
     }
@@ -666,6 +790,17 @@ mod tests {
     }
 
     #[test]
+    fn burst_call_written_only_when_on() {
+        let mut f = form(MULTI);
+        assert!(f.iter().flat_map(|s| &s.modems).all(|m| !m.burst_call), "off by default");
+        assert!(!edit(MULTI, &f).unwrap().contains("burst_call"));
+        f[0].modems[1].burst_call = true;
+        let out = edit(MULTI, &f).unwrap().replace("\r\n", "\n");
+        assert!(out.contains("\n  burst_call = true\n"), "{out}");
+        assert!(form(&out)[0].modems[1].burst_call);
+    }
+
+    #[test]
     fn add_remove_reorder_modems() {
         let mut f = form(MULTI);
         // N0CALL: Mercury first, VARA removed... and a Data2G added.
@@ -685,7 +820,9 @@ mod tests {
             args: String::new(),
             start_with_mux: false,
             clear_sound_devices: false,
+            burst_call: false,
             settings_file: None,
+            band: None,
             fixups: None,
             own_fixups: false,
         });
@@ -812,5 +949,81 @@ mod tests {
         let t = UNIX_EPOCH + Duration::from_secs(1_796_880_912); // 2026-12-10 05:35:12 UTC
         let p = backup_path(Path::new("dir/mux.multi.toml"), t);
         assert_eq!(p, Path::new("dir/mux.multi.20261210-053512.toml.bak"));
+    }
+
+    #[test]
+    fn version_answer_is_saved_before_the_stations() {
+        let f = form(MULTI);
+        let pick = |answer, hf: Option<&str>| VersionConfig { answer, vara_hf: hf.map(Into::into), vara_fm: None };
+        // Not chosen: the file stays as it is.
+        assert_eq!(edit_with(MULTI, &f, Some(&pick(None, None))).unwrap(), MULTI);
+        // The page can't save "VARA compatible" without a version (the file has Mercury).
+        let compat = Some(VersionAnswer::VaraCompatible);
+        assert!(edit_with(MULTI, &f, Some(&pick(compat, None))).unwrap_err().to_string().contains("pick the VARA HF version"));
+        assert!(edit_with(MULTI, &f, Some(&pick(compat, Some("1.0.0")))).is_err());
+
+        let out = edit_with(MULTI, &f, Some(&pick(compat, Some("4.9.3")))).unwrap();
+        let lf = out.replace("\r\n", "\n");
+        let table = "\n[version]\nanswer = \"vara-compatible\"\nvara_hf = \"4.9.3\"\n";
+        assert!(lf.contains(table), "{lf}");
+        assert!(lf.find("[version]") < lf.find("[[station]]"));
+        assert_eq!(lf.replacen(table, "", 1), MULTI.replace("\r\n", "\n"), "nothing else changes");
+        // Again: no change. To the modems' own: the picked version goes.
+        assert_eq!(edit_with(&out, &f, Some(&pick(compat, Some("4.9.3")))).unwrap(), out);
+        let own = edit_with(&out, &f, Some(&pick(Some(VersionAnswer::Modem), None))).unwrap();
+        assert!(own.contains("answer = \"modem\"") && !own.contains("vara_hf"));
+        // The wizard's edit leaves it alone.
+        assert_eq!(edit(&out, &f).unwrap(), out);
+    }
+
+    #[test]
+    fn band_is_saved_with_the_modem() {
+        let mut f = form(MULTI);
+        f[0].modems[1].band = Some(Band::Fm);
+        let out = edit(MULTI, &f).unwrap();
+        assert!(out.contains("band = \"fm\""));
+        assert_eq!(form(&out)[0].modems[1].band, Some(Band::Fm));
+    }
+
+    #[test]
+    fn new_settings_are_read_and_saved_without_losing_comments() {
+        let text = "# top\n[web]\nlisten = \"100.101.1.2:8088\" # mine\n\n[[station]]\nname = \"N0CALL\"\nlisten_cmd_port = 8300\n\n  # the modem\n  [[station.modem]]\n  name = \"VARA\"\n  type = \"vara\"\n  cmd_port = 18300\n";
+        let p = std::env::temp_dir().join(format!("mux-newset-{}.toml", std::process::id()));
+        std::fs::write(&p, text).unwrap();
+        let f = read(&p).unwrap();
+        // A file from before the switches: home network on, and Tailscale because `listen` is one.
+        assert!(f.web_local_network && f.web_tailscale && f.updates_check);
+        assert!(!Config::load(&p).unwrap().web.listen.is_empty());
+        // Saving the form unchanged changes nothing.
+        assert_eq!(edit(text, &f.stations).unwrap(), text);
+        let mut st = f.stations.clone();
+        st[0].rig = Some(RigCfg { kind: RigType::Flrig, ..Default::default() });
+        let out = edit(text, &st).unwrap();
+        assert!(out.contains("  [station.rig]\n  type = \"flrig\"\n"), "{out}");
+        assert!(out.contains("# the modem") && out.contains("# mine"), "{out}");
+        std::fs::write(&p, &out).unwrap();
+        let rig = Config::load(&p).unwrap().all_stations()[0].rig.clone().unwrap();
+        assert_eq!((rig.kind, rig.port()), (RigType::Flrig, 12345));
+        // An older page that doesn't send it leaves the radio alone.
+        st[0].rig = None;
+        assert_eq!(edit(&out, &st).unwrap(), out);
+        st[0].rig = Some(RigCfg::default());
+        std::fs::write(&p, edit(&out, &st).unwrap()).unwrap();
+        assert!(Config::load(&p).unwrap().all_stations()[0].rig.is_none());
+        let backups = [set_web_networks(&p, false, false).unwrap(), set_updates_check(&p, false).unwrap()];
+        let f = read(&p).unwrap();
+        assert!(!f.web_local_network && !f.web_tailscale && !f.updates_check);
+        assert!(std::fs::read_to_string(&p).unwrap().contains("# the modem"));
+        assert!(set_updates_check(&p, false).unwrap().is_none());
+        for b in backups.into_iter().flatten() {
+            let _ = std::fs::remove_file(b);
+        }
+        let _ = std::fs::remove_file(&p);
+        // Not Tailscale: an ordinary address, and one just outside its range.
+        for l in ["127.0.0.1:8088", "100.128.0.1:8088", "0.0.0.0:8088"] {
+            assert!(!crate::config::WebConfig { listen: l.into(), ..Default::default() }.tailscale(), "{l}");
+        }
+        assert!(edit(text, &{ let mut s = f.stations.clone(); s[0].rig = Some(RigCfg { poll_secs: 0.1, ..Default::default() }); s }).is_ok(), "type none writes no table");
+        assert!(RigCfg { poll_secs: 0.1, ..Default::default() }.check().is_err());
     }
 }

@@ -43,6 +43,7 @@ dead_link_secs = 0.0
 data2g_bitrate = false
 version_to_app = ""
 data2g_snr = false
+data2g_broadcast_mode = ""        # Data2G's own broadcast mode (1200 Hz wide)
 
 [[station]]
 name = "N0CALL"

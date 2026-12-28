@@ -38,6 +38,20 @@ fn main() {
         println!("cargo:rerun-if-changed=.git/{r}");
     }
     user_guide(&commit, &date);
+    icon();
+}
+
+/// The program's icon in Windows. Without it the build only warns.
+fn icon() {
+    const ICON: &str = "companion-app/icons/icon.ico";
+    println!("cargo:rerun-if-changed={ICON}");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let ico = std::env::current_dir().unwrap().join(ICON).display().to_string().replace('\\', "/");
+    let rc = out.join("icon.rc");
+    std::fs::write(&rc, format!("1 ICON \"{ico}\"\n")).unwrap();
+    if let Err(e) = embed_resource::compile(&rc, embed_resource::NONE).manifest_optional() {
+        println!("cargo:warning=the program has no icon: {e}");
+    }
 }
 
 const GUIDE: &str = "docs/06-user-guide.md";
@@ -49,6 +63,7 @@ const REPO_DOCS: &str = "https://github.com/VikingNation/modem-multiplexer-publi
 /// it; MUX_PDF_BROWSER names another browser. If it can't be made, the build only warns.
 fn user_guide(commit: &str, date: &str) {
     println!("cargo:rerun-if-changed={GUIDE}");
+    println!("cargo:rerun-if-changed=docs/images");
     println!("cargo:rerun-if-env-changed=MUX_NO_PDF");
     println!("cargo:rerun-if-env-changed=MUX_PDF_BROWSER");
     if std::env::var("PROFILE").as_deref() != Ok("release") || std::env::var_os("MUX_NO_PDF").is_some() {
@@ -139,6 +154,16 @@ fn guide_html(md: &str) -> String {
                     id: id.clone(),
                 }));
             }
+            // Pictures: from the docs folder.
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if !dest_url.contains("://") => {
+                let docs = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default().replace('\\', "/").replace(' ', "%20");
+                out.push(Event::Start(Tag::Image {
+                    link_type: *link_type,
+                    dest_url: format!("file:///{}/docs/{dest_url}", docs.trim_start_matches('/')).into(),
+                    title: title.clone(),
+                    id: id.clone(),
+                }));
+            }
             e => out.push(e.clone()),
         }
     }
@@ -182,6 +207,7 @@ table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt; font-size: 9
 th, td { border: 1px solid #d6d6d0; padding: 4pt 6pt; text-align: left; vertical-align: top; }
 th { background: #f0f0ed; }
 tr { break-inside: avoid; }
+img { display: block; max-width: 100%; max-height: 150mm; margin: 8pt auto; border: 1px solid #d6d6d0; border-radius: 4pt; break-inside: avoid; }
 hr { border: 0; border-top: 1px solid #e2e2dd; margin: 12pt 0; }
 </style>
 </head>

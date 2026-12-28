@@ -1,4 +1,4 @@
-//! The Band plan page: the Modem Multiplexer frequency plan for testing on 40 m and 20 m.
+//! The band plan on the About and Band plan pages: the Modem Multiplexer frequency plan for testing on 40 m and 20 m.
 //!
 //! The plan is `docs/modem-mux-frequency-plan.txt`, built into the program, in the format
 //! VarAC's frequency list uses: one channel a line, `dial frequency|name`, for example
