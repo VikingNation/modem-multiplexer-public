@@ -1435,6 +1435,7 @@ mod tests {
             version: None,
             modem_last_rx: None,
             rig: None,
+            host: None,
         });
         let mine: Mine = Arc::new(std::sync::Mutex::new(networks::Found { home: Ok(ip("192.168.1.5")), tailscale: Ok(ip("100.64.0.5")) }));
         let found = mine.clone();

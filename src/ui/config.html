@@ -459,7 +459,8 @@ function render() {
 
 // The callsign's radio (st.rig: { type, host, port, poll_secs }).
 const RIGS = [["none", "None", null], ["flrig", "FLRIG", 12345], ["hamlib", "Hamlib", 4532]];
-const newRig = () => ({ type: "none", host: "127.0.0.1", port: null, poll_secs: 2 });
+const RIG_POLL = 2; // seconds, as in config.rs
+const newRig = () => ({ type: "none", host: "127.0.0.1", port: null, poll_secs: RIG_POLL });
 const rigPort = (type) => RIGS.find((r) => r[0] === type)?.[2] ?? null;
 function rigFields(st, si) {
   const r = st.rig || (st.rig = newRig()), t = tests.get(`${si}/rig`);
@@ -471,6 +472,7 @@ function rigFields(st, si) {
   return `<div class="grid" style="margin-top:10px">${sel}
         ${field("Radio address", "rig.host", r.host, { required: true })}
         ${field("Radio port", "rig.port", r.port, { type: "number", min: 1, max: 65535, placeholder: `${rigPort(r.type)} (usual)` })}
+        ${field("Read every (s)", "rig.poll_secs", r.poll_secs, { type: "number", min: 1, max: 60, step: 0.5, placeholder: `${RIG_POLL} (usual)` })}
         <label class="f">&nbsp;<button data-act="rig-test">Test radio</button></label>
       </div>
       ${t ? `<div class="test ${t.cls}">${esc(t.text)}</div>` : ""}
@@ -484,7 +486,8 @@ function onRigInput(si, key, value) {
     if (r.port === rigPort(r.type)) r.port = null;
     if (!r.host.trim()) r.host = "127.0.0.1";
   }
-  r[key] = key === "port" ? num(value) : value;
+  // Empty: the usual port, the usual time.
+  r[key] = key === "port" ? num(value) : key === "poll_secs" ? num(value) ?? RIG_POLL : value;
 }
 
 // The Type menu: the catalog's modems by name (each sets its driver), then the plain drivers.
@@ -528,6 +531,7 @@ function modemCard(st, si, m, mi) {
       ${field(`Command port`, "cmd_port", m.cmd_port, { type: "number", min: 1, max: 65534, required: true })}
       ${field("Data port", "data_port", m.data_port, { type: "number", min: 1, max: 65535, placeholder: m.cmd_port ? `${Number(m.cmd_port) + 1} (command + 1)` : "command + 1" })}
       ${field("KISS port", "kiss_port", m.kiss_port, { type: "number", min: 1, max: 65535, placeholder: "none" })}
+      ${m.type === "ardop" ? field("Winlink Express port", "host_port", m.host_port, { type: "number", min: 1, max: 65534, placeholder: "none (its usual one is 8200)" }) : ""}
       <label class="f wide">Program<span class="prog"><input type="text" class="mono" data-k="program" value="${esc(m.program ?? "")}" placeholder="C:\\VARA\\VARA.exe"><button data-act="browse">Browse…</button></span></label>
       ${field("Arguments", "args", m.args, { mono: true, wide: true })}
     </div>

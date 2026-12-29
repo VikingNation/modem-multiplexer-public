@@ -63,6 +63,9 @@ pub struct ModemForm {
     /// ARDOP: call with BURSTCALL (see `ModemCfg::burst_call`).
     #[serde(default)]
     pub burst_call: bool,
+    /// ARDOP: the port for Winlink Express (`ModemCfg::host_port`).
+    #[serde(default)]
+    pub host_port: Option<u16>,
     /// The modem's own settings file, when not the catalog's usual one (`ModemCfg::settings_file`).
     #[serde(default)]
     pub settings_file: Option<String>,
@@ -132,6 +135,7 @@ pub fn read(path: &Path) -> Result<ConfigForm> {
                         start_with_mux: m.start_with_mux,
                         clear_sound_devices: m.clear_sound_devices,
                         burst_call: m.burst_call,
+                        host_port: m.host_port,
                         settings_file: m.settings_file.clone(),
                         band: m.band,
                         fixups: Some(m.fixups.clone().unwrap_or_else(|| st_fx.clone())),
@@ -343,6 +347,9 @@ fn edit_modems(st: &mut Table, sf: &StationForm, fallback: &(String, String)) ->
         set(&mut t, "start_with_mux", Some(mf.start_with_mux.into()), !mf.start_with_mux);
         set(&mut t, "clear_sound_devices", Some(mf.clear_sound_devices.into()), !mf.clear_sound_devices);
         set(&mut t, "burst_call", Some(mf.burst_call.into()), !mf.burst_call);
+        // Only ARDOP has it: another type picked on the page drops it.
+        let host_port = mf.host_port.filter(|_| mf.kind == ModemType::Ardop);
+        set(&mut t, "host_port", host_port.map(|p| i64::from(p).into()), false);
         let settings_file = mf.settings_file.as_deref().map(str::trim).filter(|s| !s.is_empty());
         set(&mut t, "settings_file", settings_file.map(Into::into), false);
         let band = mf.band.map(|b| if b == Band::Fm { "fm" } else { "hf" });
@@ -408,6 +415,8 @@ fn same(a: &Value, b: &Value) -> bool {
         (Value::String(x), Value::String(y)) => x.value() == y.value(),
         (Value::Integer(x), Value::Integer(y)) => x.value() == y.value(),
         (Value::Float(x), Value::Float(y)) => x.value() == y.value(),
+        // Seconds may be written without a decimal point.
+        (Value::Integer(x), Value::Float(y)) => *x.value() as f64 == *y.value(),
         (Value::Boolean(x), Value::Boolean(y)) => x.value() == y.value(),
         _ => false,
     }
@@ -454,6 +463,7 @@ pub fn check_web_port(path: &Path, port: u16) -> Result<()> {
             used.push((m.cmd_port, "modem command"));
             used.push((m.data_port(), "modem data"));
             used.extend(m.kiss_port.map(|k| (k, "modem KISS")));
+            used.extend(m.host_port.into_iter().flat_map(|p| [(p, "Winlink Express command"), (p + 1, "Winlink Express data")]));
         }
         if let Some((_, what)) = used.iter().find(|(p, _)| *p == port) {
             bail!("port {port} is {} {what} port", st.name);
@@ -790,6 +800,18 @@ mod tests {
     }
 
     #[test]
+    fn host_port_written_for_ardop_only() {
+        let mut f = form(MULTI);
+        assert!(!edit(MULTI, &f).unwrap().contains("host_port"), "off by default");
+        f[0].modems[1].host_port = Some(8200);
+        assert!(!edit(MULTI, &f).unwrap().contains("host_port"), "not an ARDOP modem");
+        f[0].modems[1].kind = ModemType::Ardop;
+        let out = edit(MULTI, &f).unwrap().replace("\r\n", "\n");
+        assert!(out.contains("\n  host_port = 8200\n"), "{out}");
+        assert_eq!(form(&out)[0].modems[1].host_port, Some(8200));
+    }
+
+    #[test]
     fn burst_call_written_only_when_on() {
         let mut f = form(MULTI);
         assert!(f.iter().flat_map(|s| &s.modems).all(|m| !m.burst_call), "off by default");
@@ -821,6 +843,7 @@ mod tests {
             start_with_mux: false,
             clear_sound_devices: false,
             burst_call: false,
+            host_port: None,
             settings_file: None,
             band: None,
             fixups: None,
@@ -1004,6 +1027,17 @@ mod tests {
         std::fs::write(&p, &out).unwrap();
         let rig = Config::load(&p).unwrap().all_stations()[0].rig.clone().unwrap();
         assert_eq!((rig.kind, rig.port()), (RigType::Flrig, 12345));
+        // The time between readings is written, kept, and put back to the usual 2 s.
+        let mut slow = st.clone();
+        slow[0].rig = Some(RigCfg { kind: RigType::Flrig, poll_secs: 5.0, ..Default::default() });
+        let text5 = edit(&out, &slow).unwrap();
+        assert!(text5.contains("  poll_secs = 5.0\n"), "{text5}");
+        std::fs::write(&p, &text5).unwrap();
+        assert_eq!(Config::load(&p).unwrap().all_stations()[0].rig.as_ref().unwrap().poll_secs, 5.0);
+        assert_eq!(edit(&text5, &slow).unwrap(), text5);
+        let whole = text5.replace("poll_secs = 5.0", "poll_secs = 5");
+        assert_eq!(edit(&whole, &slow).unwrap(), whole, "a whole number stays as written");
+        assert!(edit(&text5, &st).unwrap().contains("  poll_secs = 2.0\n"));
         // An older page that doesn't send it leaves the radio alone.
         st[0].rig = None;
         assert_eq!(edit(&out, &st).unwrap(), out);

@@ -825,6 +825,7 @@ mod tests {
             start_with_mux: true,
             clear_sound_devices: false,
             burst_call: false,
+            host_port: None,
             settings_file: None,
             band: None,
             fixups: None,

@@ -29,6 +29,7 @@ body { font: 10.5pt/1.5 "Segoe UI", system-ui, sans-serif; color: #1d1d1b; }
 h1 { font-size: 20pt; margin: 0 0 8pt; }
 h2 { font-size: 14pt; margin: 18pt 0 6pt; border-bottom: 1px solid #ccc; padding-bottom: 3pt; break-after: avoid; }
 h3 { font-size: 11.5pt; margin: 12pt 0 4pt; break-after: avoid; }
+h4 { font-size: 10.5pt; margin: 10pt 0 3pt; break-after: avoid; }
 a { color: #1f5fbf; text-decoration: none; }
 code { font: 9pt Consolas, monospace; background: #f1f0ec; padding: 0 2pt; border-radius: 2pt; }
 pre { font: 8.5pt/1.35 Consolas, monospace; background: #f1f0ec; padding: 7pt 9pt; border-radius: 4pt; white-space: pre-wrap; break-inside: avoid; }

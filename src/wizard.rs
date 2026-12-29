@@ -187,6 +187,7 @@ fn used_ports(cfg: &Config, skip: Option<&str>) -> HashSet<u16> {
         for m in &st.modems {
             used.extend([m.cmd_port, m.data_port()]);
             used.extend(m.kiss_port);
+            used.extend(m.host_port.into_iter().flat_map(|p| [p, p.wrapping_add(1)]));
         }
     }
     if let Some(p) = cfg.web.listen.rsplit_once(':').and_then(|(_, p)| p.parse().ok()) {
@@ -824,6 +825,7 @@ pub fn apply_with(base: &Path, req: &WizardReq, web_listen: &str, in_use: &dyn F
                 start_with_mux,
                 clear_sound_devices: prev.is_some_and(|o| o.clear_sound_devices),
                 burst_call: prev.is_some_and(|o| o.burst_call),
+                host_port: prev.and_then(|o| o.host_port),
                 settings_file: if m.catalog_id.is_some() { m.settings_file.clone() } else { prev.and_then(|o| o.settings_file.clone()) },
                 band: m.band.or_else(|| prev.and_then(|o| o.band)),
                 fixups: None,

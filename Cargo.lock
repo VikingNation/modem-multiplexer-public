@@ -1225,13 +1225,14 @@ dependencies = [
 
 [[package]]
 name = "modem-multiplexer"
-version = "0.1.0-beta4"
+version = "0.1.0-beta5"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
  "embed-resource",
  "getrandom 0.4.4",
+ "nu-ansi-term",
  "pgp",
  "pulldown-cmark",
  "qrcodegen",

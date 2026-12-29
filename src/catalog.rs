@@ -586,6 +586,7 @@ mod tests {
                     "varac" => r.modem == "vara-fm",
                     "safecomlink" => true,
                     "winlink-express" => r.modem.starts_with("vara-"),
+                    "qttermtcp" => matches!(r.modem.as_str(), "vara-hf" | "ardop-win"),
                     _ => false,
                 };
             assert!(told || (r.date.is_some() && r.modem_version.is_some() && r.client_version.is_some() && r.mux_version.is_some()), "{}/{}", r.modem, r.client);

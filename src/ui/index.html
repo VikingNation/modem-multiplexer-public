@@ -307,7 +307,7 @@ function card(s) {
   const mname = TYPE[s.modem_type] || "the modem";
   const br = parseBitrate(s.bitrate), link = linkText(s), via = link && modems.find((m) => m.session), active = s.state !== "Idle";
   const closing = s.state === "Disconnecting" && !s.disconnect_held;
-  const hint = closing ? `Waiting for ${mname}.${viewOnly ? "" : " Closing now tells VarAC the link is down."}`
+  const hint = closing ? `Waiting for ${mname}.${viewOnly ? "" : s.host && s.host.connected ? " Closing now aborts the session." : " Closing now tells VarAC the link is down."}`
     : s.disconnect_held ? `Holding VarAC's disconnect until ${mname}'s buffer is empty.`
     : active ? "Use it if a session is stuck." : "No session to end.";
   // Counted problems are always in view; the routine counters are under Details.
@@ -325,6 +325,7 @@ function card(s) {
   const facts = [
     ["VarAC connects to", s.listen], ["VarAC links", conn(s.connections)],
     [multi ? "Modems" : "Modem", multi ? modems.map((m) => m.name).join(" + ") : s.modem], ["Modem links", conn(s.modem_links)],
+    ["Winlink Express connects to", s.host && s.host.listen],
     ["MYCALL", s.mycall], ["Last heard from modem", quiet != null ? `${dur(quiet)} ago` : null], ["Broadcast mode", lm],
   ].filter((f) => f[1]);
 
@@ -336,6 +337,7 @@ function card(s) {
     </div>
     <div class="link ${link ? "" : "none"}"><span>${link ? esc(link) + (via ? `<span class="via" title="The modem carrying this call">${esc(via.name)}</span>` : "") : s.cq ? "Sending CQ / beacon / broadcast" : "No link"}</span><span class="since">for ${dur(serverNow() - s.state_since)}</span></div>
     ${alert}
+    ${s.host && (s.host.connected || s.host.returning) ? `<p class="hint" style="margin:0">${s.host.connected ? `Winlink Express has ${esc(s.host.modem)}: VarAC can't call until its ARDOP session is closed.` : `Winlink Express has closed: VarAC gets ${esc(s.host.modem)} back once it is quiet.`}</p>` : ""}
     ${seen.length ? `<div class="chips">${seen.map((p) => chip(p[0], p[1], true)).join("")}</div>` : ""}
     ${rigLine(s)}
     <div class="metrics">
@@ -347,6 +349,7 @@ function card(s) {
     ${multi ? txPicker(s) : ""}
     <div>
       <div class="mrow"><span class="name ${varac ? "on" : ""}"><i></i>VarAC${varac ? "" : `<span class="tag down">not connected</span>`}</span></div>
+      ${s.host ? `<div class="mrow"><span class="name ${s.host.connected ? "on" : ""}" title="Winlink Express (RMS Express) on ${esc(s.host.modem)}, ${esc(s.host.listen)}"><i></i>WINLINK (ARDOP)${s.host.connected ? "" : `<span class="tag down">not connected</span>`}</span></div>` : ""}
       ${modems.map((m) => modemRow(s, m, multi)).join("")}
     </div>
     ${viewOnly ? (closing || s.disconnect_held ? `<p class="hint" style="margin:0">${esc(hint)}</p>` : "") : `<div class="disc-row"><button data-act="disc" data-name="${esc(s.name)}" class="disc danger" ${active ? "" : "disabled"}>${closing ? "Close session now" : "Force disconnect"}</button><p class="hint disc-hint">${esc(hint)}</p></div>`}

@@ -194,7 +194,7 @@ impl RigCfg {
             bail!("the radio's port must be from 1 to 65535");
         }
         if !(1.0..=60.0).contains(&self.poll_secs) {
-            bail!("poll_secs must be from 1 to 60");
+            bail!("the time between readings of the radio (poll_secs) must be from 1 to 60 seconds");
         }
         Ok(())
     }
@@ -253,6 +253,11 @@ pub struct ModemCfg {
     /// ordinary call, which any ARDOP answers and which changes to Burst Mode if both have it.
     #[serde(default)]
     pub burst_call: bool,
+    /// ARDOP only: Winlink Express (RMS Express) may use this modem, through this port of the
+    /// mux's (its usual ARDOP port is 8200) and the one after it. While it is connected VarAC
+    /// can't call and no modem answers calls (`src/ardop_host.rs`). Default: off.
+    #[serde(default)]
+    pub host_port: Option<u16>,
     /// The modem's own settings file, for the configuration page's "Set its ports" button,
     /// when it isn't the catalog's usual one: Aether's second radio, for example
     /// (`%APPDATA%\aether-hf\radios\2\station.toml`). `%NAME%` is an environment variable.
@@ -698,6 +703,14 @@ impl Config {
             if !names.insert(m.name.to_ascii_lowercase()) {
                 bail!("station {}: two modems are named {:?}", st.name, m.name);
             }
+            if let Some(p) = m.host_port {
+                if m.kind != ModemType::Ardop {
+                    bail!("station {} modem {}: host_port is for an ARDOP modem only", st.name, m.name);
+                }
+                if p == 0 || p == u16::MAX {
+                    bail!("station {} modem {}: host_port must be from 1 to 65534", st.name, m.name);
+                }
+            }
             if let Some(fx) = &m.fixups {
                 Self::check_fixups(&format!("station {} modem {}", st.name, m.name), fx)?;
             }
@@ -725,6 +738,10 @@ impl Config {
                 ports.push((m.host.clone(), m.data_port(), format!("{who} data")));
                 if let Some(k) = m.kiss_port {
                     ports.push((m.host.clone(), k, format!("{who} KISS")));
+                }
+                if let Some(p) = m.host_port {
+                    ports.push((st.listen_host.clone(), p, format!("{who} Winlink Express command")));
+                    ports.push((st.listen_host.clone(), p + 1, format!("{who} Winlink Express data")));
                 }
             }
             for (host, port, who) in ports {
@@ -755,6 +772,7 @@ impl Config {
                 start_with_mux: false,
                 clear_sound_devices: false,
                 burst_call: false,
+                host_port: None,
                 settings_file: None,
                 band: Some(Band::Hf),
                 fixups: None,
@@ -948,6 +966,31 @@ mod tests {
         assert!(!cfg.stations[0].modems[0].burst_call);
         let cfg: Config = toml::from_str(&format!("{base}burst_call=true\n")).unwrap();
         assert!(cfg.stations[0].modems[0].burst_call);
+    }
+
+    #[test]
+    fn host_port_is_for_ardop_and_clashes_are_found() {
+        let cfg = |kind: &str, cmd: u16, host: u16| -> Result<()> {
+            toml::from_str::<Config>(&format!(
+                "[[station]]\nname='A'\nlisten_cmd_port=8300\n[[station.modem]]\nname='M'\ntype='{kind}'\ncmd_port={cmd}\nhost_port={host}\n"
+            ))
+            .unwrap()
+            .validate()
+        };
+        cfg("ardop", 18900, 8200).unwrap();
+        assert!(cfg("vara", 18900, 8200).unwrap_err().to_string().contains("ARDOP modem only"));
+        // ARDOP itself still on 8200, and VarAC's port taken by the data port.
+        assert!(cfg("ardop", 8200, 8200).unwrap_err().to_string().contains("8200 is used twice"));
+        assert!(cfg("ardop", 18900, 8299).unwrap_err().to_string().contains("8300 is used twice"));
+        assert!(cfg("ardop", 18900, 65535).is_err() && cfg("ardop", 18900, 0).is_err());
+    }
+
+    #[test]
+    fn winlink_ardop_config_parses() {
+        let cfg: Config = toml::from_str(include_str!("../mux.winlink-ardop.toml")).unwrap();
+        cfg.validate().unwrap();
+        let st = cfg.all_stations();
+        assert_eq!((st.len(), st[0].modems[0].0.host_port), (1, Some(8200)));
     }
 
     #[test]

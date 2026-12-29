@@ -125,6 +125,19 @@ pub struct InstanceStatus {
     pub modem_last_rx: Option<f64>,
     /// The radio, if one is set up (`rig::run` keeps it up to date).
     pub rig: Option<crate::rig::RigStatus>,
+    /// Winlink Express's port to an ARDOP modem, if one is set up.
+    pub host: Option<HostStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HostStatus {
+    /// The modem's name.
+    pub modem: String,
+    pub listen: String,
+    /// Winlink Express is connected. Its session is then in `core`, like one of VarAC's.
+    pub connected: bool,
+    /// It has gone, and VarAC gets the modem once that is quiet.
+    pub returning: bool,
 }
 
 impl InstanceStatus {

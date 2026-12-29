@@ -138,6 +138,13 @@ The wizard has four steps.
   - **Found on this PC:** programs found in `C:\`, Program Files and your Programs folder. Programs another callsign already uses are marked.
   - **Browse…** opens a normal Windows file picker.
 - **ARDOP** is ARDOP_Win, which Winlink Express installs in its own folder (usually `C:\RMS Express`). The wizard changes its port, so **if you also use ARDOP in Winlink Express, give the mux its own copy:** copy `ARDOP_Win.exe` to a new folder, such as `C:\ARDOP`, start it once, set its sound card and callsign, save, and close it. Then pick that copy. The next step warns you if you picked Winlink Express's own. ardopcf isn't offered here: add it on the configuration page (section 10).
+- **Winlink Express on the mux's ARDOP (new in beta5).** Winlink Express can use the ARDOP behind the mux, in turn with VarAC. On the configuration page, set the ARDOP modem's **Winlink Express port** to 8200 (`host_port = 8200` in the file). Winlink Express keeps its usual settings, 127.0.0.1 and port 8200.
+  - Give the mux its own copy of ARDOP, as above, on another port, such as 18900.
+  - Start the mux before opening an ARDOP session in Winlink Express. If Winlink Express was first, close its ARDOP session: the mux takes the port 2 seconds later.
+  - While its ARDOP session is open, Winlink Express has the station: VarAC's calls and CQs aren't sent, its broadcasts wait (up to 10 minutes), and no other modem answers calls. During a VarAC call Winlink Express can't connect.
+  - Winlink Express still starts its own ARDOP_Win, which can't get the port and does nothing but listen to the sound card. It goes when the session is closed.
+  - The status page has a **WINLINK (ARDOP)** line under VarAC. Its circle is green while Winlink Express is connected. Its calls show like VarAC's, with the callsigns, width, signal, speed and data waiting, and **Force disconnect** works on them.
+  - Winlink Express takes the radio's COM port and keys the radio itself. If VarAC, FLRIG or Hamlib has that port, Winlink Express can't open it, and the reverse. The mux never opens it. If the mux reads the frequency from FLRIG or Hamlib on that port, it can't while Winlink Express has the port. To let both use the radio, share the port (section 4.4).
 - **Aether** serves several callsigns from one copy: each callsign needs its own radio in Aether. Before setting up a second callsign, add a radio for it in Aether's **Setup**.
 - **HF or FM?** is asked for Aether, and for any modem you added to the catalog: the same program can do either, so the mux can't tell. You must choose one. If the Aether radio's own settings say otherwise, the next step says so; change it in Aether.
 - **Start it with the mux:** the mux starts the program when the mux starts. **Don't tick it for Mercury yet** (start it from its own shortcut: started by the mux, it crashed Windows Audio on a PC with VB-Audio loopback devices, section 10). This is ticked for Data2G, because the mux starts Data2G with the callsign's own settings file (`--config`), which holds its ports. Data2G started from its own shortcut uses its usual settings file instead. To start Data2G yourself with the callsign's file, use **Start** on the status page (section 5). It is ticked for ARDOP too: ARDOP_Win closes whenever the mux disconnects, and the mux then starts it again.
@@ -197,7 +204,7 @@ Each callsign has its own VarAC with its own ports, if you run more than one.
   - **Data2G:** untick **Use rig control**.
   - **ARDOP_Win:** in **Settings > Virtual TNC Setup**, leave **Enable Optional TNC Radio Control** off.
 
-  If the modems opened the radio's control port themselves, they would fight over it.
+  If the modems opened the radio's control port themselves, they would fight over it. Winlink Express keys the radio itself: section 4.4 shows how it and FLRIG can share the radio.
 - **Audio:** every modem uses the **same** sound device for the radio:
   - **Input:** the radio's receive audio.
   - **Output:** the radio's transmit audio.
@@ -215,6 +222,89 @@ Each callsign has its own VarAC with its own ports, if you run more than one.
 - **Heard on any modem:** CQs, beacons and broadcasts heard on any modem reach VarAC.
 - **BUSY and PTT:** VarAC sees `BUSY` while any modem hears activity. It sees `PTT ON` while any modem transmits.
 - **PTT safety limit:** if PTT stays on for 120 s, the mux tells VarAC to unkey and shows a warning.
+
+### 4.4 Share the radio between FLRIG and Winlink Express
+
+With this setup, **Winlink Express controls and keys the radio** through its CAT port, while **FLRIG reads the radio** and gives the frequency and mode to the mux for the status page. FLRIG keys the radio only if another program, such as VarAC, asks it to; the mux never does. It works for Winlink Express's VARA HF and ARDOP sessions.
+
+Two programs can't open the same COM port, so a port splitter makes two virtual ports from the radio's one. The steps use [VSPE](https://eterlogic.com/Products.VSPE.html) (Virtual Serial Ports Emulator, a separate Windows program) and an Icom IC-7300 at 19200 baud. **Your COM port numbers, speed and radio address may differ.**
+
+```
+                       +-- COM4 --  FLRIG  -- 127.0.0.1:12345 --  Modem Multiplexer
+  Radio -- COM3 -- VSPE                 (reads)                     (reads only)
+                       +-- COM5 --  Winlink Express
+                                        (frequency, mode and PTT)
+```
+
+| Program | Connects to | What it does |
+|---|---|---|
+| VSPE splitter | COM3, the radio's own port | Shares it as COM4 and COM5 |
+| FLRIG | COM4 | Reads the radio. Keys it only when a program such as VarAC asks |
+| Winlink Express | COM5 | Sets the frequency and mode, and keys the radio |
+| Modem Multiplexer | FLRIG, 127.0.0.1 port 12345 | Reads the frequency and mode. Never opens a COM port |
+
+**Before you start:** close every program that uses the radio's COM port. Set the radio's transmit time-out timer (on the IC-7300, **Time-Out Timer (CI-V)**), so that it can't stay keyed if the link fails. Make the first tests into a dummy load.
+
+**On the IC-7300, turn USB SEND off:** **MENU > SET > Connectors > USB SEND/Keying > USB SEND**, and choose **OFF**. Otherwise the radio can transmit when a program or the port splitter changes the USB port's RTS or DTR line. With it off, programs key the radio by CAT command, as in the steps below; a program set to key by RTS or DTR no longer can.
+
+#### Step 1: the port splitter (VSPE)
+
+1. Create a **Splitter** device. Under **COM Port to use as a data source**, choose the radio's port (COM3).
+2. Under **Virtual COM Ports the applications will connect to**, use **Add virtual port…** to add COM4 and COM5.
+3. Click each virtual port in the list and check that **Allowed to receive data** and **Allowed to send data** are ticked. FLRIG has to send commands even to read the radio.
+4. Leave **Special mode** and **Only first connected client can write data and update modem registers** unticked. With the second one on, Winlink Express couldn't key the radio if FLRIG connected first.
+
+![VSPE's Virtual Splitter: COM3 as the data source at 19200 baud with no handshake, shared as COM4 and COM5](images/rig-vspe-splitter.png)
+
+5. Press **Settings…** beside COM3. Set **Speed** to the radio's (19200), **Flow control** to **None**, **Parity** to no, **Byte size** to 8 and **Stop bits** to 1. Press **OK**.
+
+![VSPE's serial port settings for COM3: speed 19200, flow control None, no parity, 8 bits, 1 stop bit](images/rig-vspe-port.png)
+
+6. The line under COM3 must now say **Handshake=None**. Press **OK** and start the emulation.
+
+> **Flow control must be None.** With XON/XOFF flow control, the bytes `11` and `13` mean "resume" and "pause", but Icom radios use them as ordinary data. The link can then freeze during a transmission, and the radio stays keyed because "stop transmitting" never reaches it.
+
+#### Step 2: FLRIG
+
+In **Config > Setup > Transceiver**, on the **Xcvr** page, choose the radio and the first virtual port, **COM4**. Set the radio's baud rate, and leave **RTS/CTS**, **RTS +12 v** and **DTR +12 v** unticked. Press **Init**; **Connected** turns green.
+
+![FLRIG's Xcvr page: IC-7300 on COM4 at 19200 baud, RTS/CTS unticked, connected](images/rig-flrig-port.png)
+
+On the **PTT-Generic** page, set **CAT** to **BOTH**, **RTS** and **DTR** to **OFF**, and the separate port to **NONE**. FLRIG then keys the radio by CAT command, and only when a program such as VarAC asks it to.
+
+![FLRIG's PTT-Generic page: CAT set to BOTH, RTS and DTR off, and no separate PTT port](images/rig-flrig-ptt.png)
+
+- **Poll page:** untick **ALC**, **SWR** and **power out**, which FLRIG reads while the radio transmits. The mux needs only the frequency and mode, so you can untick the rest too.
+- **Restore page:** untick what you don't want FLRIG to change. FLRIG writes settings to the radio when it connects, so connect it **before** you start a Winlink session, not during one.
+
+VarAC can keep keying the radio through FLRIG (section 4.2) with these settings. Don't let VarAC and Winlink Express transmit at the same time.
+
+#### Step 3: Winlink Express
+
+Open the radio settings from the session window. Choose the radio, and under **Radio Control Port** the second virtual port, **COM5**, at the same baud rate, with **Enable RTS** and **Enable DTR** unticked. Under **PTT Port**, choose **CI-V** (for an Icom), so Winlink Express keys the radio by CAT command. Press **Update**.
+
+The VARA HF and ARDOP sessions each have their own radio settings window. Check both.
+
+![Winlink Express's radio settings for VARA HF: Icom 7300, control port COM5 at 19200 baud, PTT port CI-V](images/rig-winlink-vara.png)
+
+![Winlink Express's radio settings for ARDOP: the same, control port COM5 at 19200 baud, PTT port CI-V](images/rig-winlink-ardop.png)
+
+To send through the mux, the sessions' modem ports must be the mux's: the VarAC command port (normally 8300) for VARA HF, and the **Winlink Express port** (normally 8200) for ARDOP (section 3). Only one program can use the VarAC port at a time, and a new one takes it from the other, so close VarAC before a VARA HF session.
+
+#### Step 4: Modem Multiplexer
+
+On the configuration page, on the callsign's card, set **Radio** to **FLRIG**, the address to 127.0.0.1, and leave the port empty for the usual 12345. Press **Test radio**: it shows the frequency. Then press **Save** and **Restart multiplexer**. Section 7 ("Radio frequency") describes the fields.
+
+![The callsign's card on the configuration page: Radio set to FLRIG at 127.0.0.1, read every 2 seconds](images/rig-mux.png)
+
+#### Start in this order, and check
+
+1. Start VSPE, then FLRIG, then the mux, then Winlink Express.
+2. The status page shows the radio's frequency. Turn the dial: it follows within a few seconds.
+3. Choose a channel in Winlink Express: the radio changes frequency, and so does the status page.
+4. Make a short call into a dummy load. The radio must go back to receive after **every** transmission. The status page doesn't read the radio while it transmits, so the frequency can lag a little.
+
+**If the radio stays keyed,** turn it off. Then close FLRIG and Winlink Express, stop VSPE, and check **Flow control** in step 1 and, on an IC-7300, that **USB SEND** is **OFF**. If it happens again, keep FLRIG closed while you use Winlink Express: only the frequency on the status page is lost.
 
 ## 5. Everyday use
 
@@ -336,7 +426,7 @@ To pair another browser, or without scanning, open the address shown under the Q
 
 ![The Modems page: the compatibility table](images/modems.png)
 
-- **Compatibility** (click the heading to close or open it) is a table of every modem against the client programs: VarAC, SafecomLink, Winlink Express (RMS Express), RMS Trimode, BPQ32 and QtTermTCP. **The chart shows what the author, K3JSJ, has tested.** Other members of the community have tested too, but their feedback isn't in it yet. So far every modem listed is validated with VarAC and SafecomLink, and VARA HF and VARA FM with Winlink Express too. Point at a status to see the versions tested and the date, where they were recorded (a phone shows them under it). You can't change the chart. Each status says:
+- **Compatibility** (click the heading to close or open it) is a table of every modem against the client programs: VarAC, SafecomLink, Winlink Express (RMS Express), RMS Trimode, BPQ32 and QtTermTCP. **The chart shows what the author, K3JSJ, has tested.** Other members of the community have tested too, but their feedback isn't in it yet. So far every modem listed is validated with VarAC and SafecomLink, VARA HF, VARA FM and ARDOP with Winlink Express, and VARA HF and ARDOP with QtTermTCP. Point at a status to see the versions tested and the date, where they were recorded (a phone shows them under it). You can't change the chart. Each status says:
   - **Validated:** tested with the Modem Multiplexer and that program; it works. A note below the table may give its limits.
   - **Works, with known issues:** it works; the note below the table says what doesn't.
   - **Doesn't work:** tested, and it doesn't work with that program yet.
@@ -440,10 +530,12 @@ For each modem:
 
 Optional. The status page can show each callsign's dial frequency, mode and band, read from FLRIG or Hamlib. Under **Radio** on the callsign's section, choose one, check the address and port, press **Test radio**, then **Save** and **Restart multiplexer**.
 
-- **FLRIG:** start it yourself. Its port is in FLRIG's settings, on the Server tab (usually 12345).
+- **FLRIG:** start it yourself. Its port is in FLRIG's settings, on the Server tab (usually 12345). To use it together with Winlink Express, see section 4.4.
 - **Hamlib:** start `rigctld` yourself, for example `rigctld -m 3073 -r COM5 -s 19200 -T 127.0.0.1`, with your radio's model number (`rigctld -l` lists them), COM port and speed. Don't use `--vfo`. Its usual port is 4532.
 
-**The mux only reads.** It never sets the frequency, mode or PTT, and it doesn't ask while you transmit, so the display follows the radio again shortly after a transmission ends. If the radio program stops answering, the number disappears. After three failed tries the page says "Radio: no answer from FLRIG", and the mux tries again every 10 seconds. Calls aren't affected.
+**Read every (s)** is how often the mux asks for the frequency and mode: from 1 to 60 seconds, usually 2. FLRIG handles one request at a time, so try a longer time, such as 5, if FLRIG is slow or other programs use it too. The number on the status page then follows the radio more slowly. In the file it is `poll_secs` under `[station.rig]`.
+
+**The mux only reads.** It never sets the frequency, mode or PTT, and it doesn't ask while you transmit, so the display follows the radio again shortly after a transmission ends. If the radio program stops answering, the number disappears. After three failed tries the page says "Radio: no answer from FLRIG", and the mux tries again every 10 seconds, or at your **Read every** time if that is longer. Calls aren't affected.
 
 ### Saving
 
@@ -492,6 +584,7 @@ Data2G's usual `data2g.conf` is never changed.
 | A phone that worked gets the pairing page, or can't connect | The PC's address may have changed. Open or scan the new one, and pair again if asked |
 | A phone forgets its colour scheme | Its browser doesn't keep cookies. Leave private browsing, or allow cookies for this page |
 | "Radio: no answer from FLRIG" (or Hamlib) | Is the program running? Do its address and port match the callsign's **Radio** fields? Try **Test radio** (section 7) |
+| The radio stays keyed after Winlink Express transmits, with FLRIG open on a shared port | Turn the radio off. Then set **Flow control** to **None** in the port splitter, and untick **ALC** on FLRIG's Poll page. On an IC-7300, set **USB SEND** to **OFF** (section 4.4) |
 | "can't listen on …" for the status page | The address under `[web]` isn't this PC's now (no network, or a new address). The page still works at http://127.0.0.1:8088. Correct the address or the network, then restart the mux |
 | A modem shows **not connected** | Is the program running? Do its ports match the configuration page? Use **Test connection**. Check the modem's own settings (`VARA.ini`, `mercury.ini`, or the callsign's `data2g-<callsign>-modem-mux.conf`: see section 8) |
 | A call ends after about 2 seconds, and the events say **call not sent: … isn't connected to the mux** | The TX modem isn't running, or not on the mux's ports. Start it, wait until the status page shows it connected, and call again. Or pick another TX modem |
