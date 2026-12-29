@@ -126,10 +126,10 @@ Clients: VarAC, SafecomLink, Winlink Express (RMS Express), RMS Trimode, BPQ32, 
 **A result needs a record:** the versions of the modem, the client and the mux, and the date.
 `cargo test` checks it. The exceptions are the results validated on the operator's word, with no
 versions or date: VARA FM with VarAC (2026-12-26); every modem with SafecomLink, and VARA HF and VARA FM
-with Winlink Express (2026-12-27). `cargo test` lists them. Add the details when they are known.
+with Winlink Express (2026-12-27); VARA HF and ARDOP with QtTermTCP (2026-12-29). `cargo test` lists them. Add the details when they are known.
 
-**The list is what the author has tested** (2026-12-27). Others in the community have tested too; their
-feedback isn't in it yet, and the Modems page says so. On the same date Mercury, Data2G and Aether with
+**The list is what the author has tested** (2026-12-29). Others in the community have tested too; their
+feedback isn't in it yet, and the Modems page says so. On 2026-12-27 Mercury, Data2G and Aether with
 VarAC went from `issues` to `validated`; their notes stay.
 
 ## Which copy is used
@@ -224,7 +224,11 @@ ARDOP, `ardop-win` (`ARDOP_Win.exe`, with its `ARDOP_Win TNC.ini` for **Set its 
 - **With VarAC: validated** (ARDOP_Win 1.9.5.621, 2026-12-26). Only stations running this mux, beta4 or
   later, with ARDOP see its CQs, beacons and broadcasts. With VARA HF beside ARDOP,
   VARA answers again 3 s after each. Not tested yet: weak signals.
+- **With Winlink Express: validated** (Winlink Express 1.8.6.13, ARDOP_Win 1.9.5.622, 2026-12-28). It needs beta5
+  or later and the modem's `host_port`: Winlink Express uses ARDOP's own interface, in turn with VarAC. Two calls on
+  the air. Not tested yet: incoming calls, and VarAC connected at the same time.
 - **With SafecomLink: validated** (2026-12-27, on the operator's word).
+- **With QtTermTCP: validated** (2026-12-29, on the operator's word).
 
 **ardopcf** isn't in the catalog (decided 2026-12-26), as it hasn't been tested. The `ardop` driver still takes it: on the
 configuration page choose the type ARDOP and pick `ardopcf.exe` with **Browse**, with its port in

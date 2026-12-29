@@ -1,0 +1,34 @@
+# modem-mux with one ARDOP, shared by VarAC and Winlink Express (RMS Express), one at a time.
+# Plan and tests: dev-notes/winlink-ardop-plan.md.
+#
+#   .\Start-Mux-WebUI.ps1 -Config mux.winlink-ardop.toml -Check    # port plan only, starts nothing
+#   .\Start-Mux-WebUI.ps1 -Config mux.winlink-ardop.toml
+#
+# ARDOP needs its own folder: Winlink Express still starts the ARDOP_Win.exe in C:\RMS Express for
+# itself. Copy that file to C:\ARDOP, start it once and set its sound card (Settings > Virtual TNC
+# Setup). Winlink Express keeps its usual settings: 127.0.0.1, port 8200.
+# Start the mux before opening an ARDOP session in Winlink Express, so the mux has port 8200.
+
+[log]
+dir = "logs"
+traffic = true
+level = "info"
+
+[web]
+enabled = true
+listen = "127.0.0.1:8088"   # status page: http://127.0.0.1:8088
+
+[[station]]
+name = "N0CALL"             # a label; the callsign comes from VarAC and Winlink Express
+listen_cmd_port = 8300      # VarAC: VARA command port (data 8301)
+listen_kiss_port = 8100     # VarAC: VARA KISS port
+tx_modem = "ARDOP"
+
+  [[station.modem]]
+  name = "ARDOP"
+  type = "ardop"
+  cmd_port = 18900          # data 18901
+  host_port = 8200          # Winlink Express: ARDOP command port (data 8201)
+  program = 'C:\ARDOP\ARDOP_Win.exe'
+  args = 'TCPIP 18900 127.0.0.1'
+  start_with_mux = true

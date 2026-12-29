@@ -263,6 +263,22 @@ impl Ardop {
         true
     }
 
+    /// No call, session or broadcast, and nothing half received: another program may take the modem.
+    pub fn is_idle(&self) -> bool {
+        self.session == Session::Idle
+            && self.fec.is_none()
+            && self.fec_queue.is_empty()
+            && self.call_held.is_none()
+            && self.ptt != Some(true)
+            && self.modem_line.is_empty()
+            && self.data_in.is_empty()
+    }
+
+    /// A `STATE` of ours hasn't been answered yet.
+    pub fn state_asked(&self) -> bool {
+        self.asked_alive
+    }
+
     /// Every `ALIVE_SECS` while the command connection is open: ask ARDOP for its state.
     pub fn ask_alive(&mut self) -> Translated {
         self.asked_alive = true;

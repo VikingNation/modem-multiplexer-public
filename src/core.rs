@@ -159,6 +159,8 @@ pub enum Event {
     /// VarAC called while the modem that would place the call isn't connected; the call was
     /// not sent and VarAC is told DISCONNECTED.
     CallNotSent { modem: String },
+    /// VarAC's call, CQ or beacon while another program has the station.
+    HeldNotSent { what: &'static str },
     /// VarAC's setup sent again to a modem that (re)connected (number of lines).
     SetupReplayed { modem: String, lines: usize },
     /// 3.5: a second modem keyed while another one was keyed; it is aborted.
@@ -278,6 +280,7 @@ impl fmt::Display for Event {
             Event::SessionModemLost { modem } => {
                 write!(f, "modem {modem} dropped during the session; VarAC told DISCONNECTED")
             }
+            Event::HeldNotSent { what } => write!(f, "VarAC's {what} not sent: Winlink Express has the station until its ARDOP session is closed"),
             Event::CallNotSent { modem } => {
                 write!(f, "call not sent: {modem} isn't connected to the mux (is it running, and on the mux's ports?); VarAC told DISCONNECTED")
             }
@@ -508,6 +511,9 @@ pub struct Core {
     kiss_guard_until: Option<Instant>,
     /// M6: when VarAC's CQ/beacon or KISS broadcast (`cq_out`) started.
     cq_at: Option<Instant>,
+    /// Another program (Winlink Express) has the station: VarAC can't call or broadcast, and no
+    /// modem listens (`Core::hold`).
+    held: bool,
     /// VarAC's call wasn't sent (its modem isn't connected): it gets DISCONNECTED at this time.
     refused_call: Option<Instant>,
     /// Phase 3: KISS frames recently passed to VarAC, so one heard by two modems goes once.
@@ -663,6 +669,7 @@ impl Core {
             kiss_wait_session: false,
             kiss_guard_until: None,
             cq_at: None,
+            held: false,
             refused_call: None,
             kiss_recent: Vec::new(),
             last_session: None,
@@ -701,6 +708,7 @@ impl Core {
     /// Phase 3, 3.3: should modem `m` be listening (guard time and broadcast pause aside)?
     fn should_listen(&self, m: usize) -> bool {
         self.app_listen_on()
+            && !self.held
             && self.links[m].modem_link
             && (m == self.tx || self.listen[m])
             && self.st.state == State::Idle
@@ -837,6 +845,10 @@ impl Core {
         self.links.iter().map(|l| l.name.clone()).collect()
     }
 
+    pub fn is_tx(&self, m: usize) -> bool {
+        self.tx == m
+    }
+
     /// Phase 1/2: make `name` the TX modem: at once when idle, otherwise when the session ends.
     pub fn set_tx_modem(&mut self, now: Instant, name: &str) -> Result<Vec<Out>, String> {
         let Some(m) = self.links.iter().position(|l| l.name.eq_ignore_ascii_case(name)) else {
@@ -854,6 +866,36 @@ impl Core {
             self.pending_tx = None;
         }
         Ok(out)
+    }
+
+    /// Nothing of VarAC's is up or on the air on any modem: another program may take the station.
+    pub fn can_hold(&self, now: Instant) -> bool {
+        self.st.state == State::Idle
+            && !self.st.cq_out
+            && self.refused_call.is_none()
+            && self.bcast_until.is_none()
+            && self.kiss_guard_until.is_none()
+            && self.kiss_held.is_empty()
+            && !self.st.kiss_sent_at.is_some_and(|t| now.duration_since(t) <= KISS_PENDING_WINDOW)
+            && !self.links.iter().any(|l| l.ptt)
+    }
+
+    /// Another program takes the station (`can_hold` first), or gives it back. Its modem's link is
+    /// closed before and opened again after, by the caller.
+    pub fn hold(&mut self, now: Instant, on: bool) -> Vec<Out> {
+        let mut out = Vec::new();
+        if self.held == on {
+            return out;
+        }
+        self.held = on;
+        // Broadcasts VarAC wrote meanwhile go out after the guard time.
+        self.kiss_guard_until = (!on && !self.kiss_held.is_empty()).then(|| now + self.relisten_guard);
+        if !self.trimode() && self.links[self.tx].modem_link && self.app_listen_on() {
+            let tx = self.tx;
+            self.links[tx].send_own_command(now, if on { "LISTEN OFF" } else { "LISTEN ON" }, &mut out);
+        }
+        self.after(now, &mut out);
+        out
     }
 
     fn switch_tx(&mut self, now: Instant, m: usize, out: &mut Vec<Out>) {
@@ -875,7 +917,7 @@ impl Core {
         if self.links[old].modem_link {
             self.links[old].send_own_command(now, "LISTEN OFF", out);
         }
-        if self.links[m].modem_link {
+        if self.links[m].modem_link && !self.held {
             let listen = self.setup.iter().find(|(k, _)| k == "LISTEN").map(|(_, r)| text(r));
             if let Some(l) = listen {
                 self.links[m].send_own_command(now, &l, out);
@@ -901,7 +943,7 @@ impl Core {
                 self.switch_tx(now, m, out);
             }
         }
-        let send = !self.track_kiss_wait(now) && self.kiss_free_at().is_some_and(|t| now >= t);
+        let send = !self.track_kiss_wait(now) && !self.held && self.kiss_free_at().is_some_and(|t| now >= t);
         self.drop_old_kiss(now, out);
         if send {
             self.kiss_guard_until = None;
@@ -943,7 +985,9 @@ impl Core {
     /// K2: must a KISS frame wait now? A session on the TX modem itself doesn't hold it: the
     /// modem does its own waiting, except ARDOP.
     fn kiss_must_wait(&self) -> bool {
-        if self.st.state == State::Idle {
+        if self.held {
+            true
+        } else if self.st.state == State::Idle {
             self.kiss_wait_session || self.kiss_guard_until.is_some()
         } else {
             self.act() != self.tx || self.links[self.tx].kiss_waits
@@ -997,6 +1041,11 @@ impl Core {
         }
         let act = self.act();
         let trimode = self.trimode();
+        if self.held && key == "LISTEN" {
+            // Remembered; the modems get it when the station is VarAC's again.
+            out.push(Out::ToApp(Port::Cmd, line("OK")));
+            return;
+        }
         for m in 0..self.links.len() {
             if m == act {
                 out.push(Out::ToModem(m, Port::Cmd, raw.clone()));
@@ -1026,7 +1075,7 @@ impl Core {
             }
         }
         // With more than one modem VarAC can stay connected while its modem is down: answer for it.
-        if self.links.len() > 1 && !self.links[act].modem_link {
+        if (self.links.len() > 1 || self.held) && !self.links[act].modem_link {
             out.push(Out::ToApp(Port::Cmd, line("OK")));
         }
     }
@@ -1247,7 +1296,7 @@ impl Core {
         }
         self.links[m].opened(now);
         let trimode = self.trimode();
-        let listen_off = !trimode && (m != self.tx || !self.app_up);
+        let listen_off = !trimode && (m != self.tx || !self.app_up || self.held);
         // F24: before VarAC's setup, so a BCAST MODE of VarAC's own would win.
         self.links[m].set_broadcast_mode(now, &mut out);
         if self.app_up && !self.setup.is_empty() {
@@ -1255,7 +1304,7 @@ impl Core {
                 .setup
                 .iter()
                 // Phase 3: LISTEN comes from `reconcile_listen`, after the setup.
-                .filter(|(k, _)| !(k == "LISTEN" && (m != self.tx || trimode)))
+                .filter(|(k, _)| !(k == "LISTEN" && (m != self.tx || trimode || self.held)))
                 .map(|(_, r)| text(r))
                 .collect();
             for l in &lines {
@@ -1418,16 +1467,20 @@ impl Core {
             l.app_command_seen(now, word);
         }
         match word {
-            "CONNECT" if !self.lkr().modem_link => {
+            "CONNECT" if self.held || !self.lkr().modem_link => {
                 // Nothing would place this call or ever answer it: end it here, so VarAC isn't
                 // left calling. The other modems keep listening.
-                out.push(Out::Event(Event::CallNotSent { modem: self.lkr().name.clone() }));
+                out.push(Out::Event(if self.held {
+                    Event::HeldNotSent { what: "call" }
+                } else {
+                    Event::CallNotSent { modem: self.lkr().name.clone() }
+                }));
                 out.push(Out::ToApp(Port::Cmd, line("OK")));
                 self.end_session();
                 self.set_state(State::Idle, out);
                 self.refused_call = Some(now + REFUSED_CALL_DELAY);
             }
-            "DISCONNECT" | "ABORT" if self.refused_call.is_some() || !self.lkr().modem_link => {
+            "DISCONNECT" | "ABORT" if self.held || self.refused_call.is_some() || !self.lkr().modem_link => {
                 // No modem to answer it. VarAC may think a call is still going out (it did after
                 // a call made while it had no connection to the mux itself): tell it there is none.
                 self.refused_call = None;
@@ -1513,6 +1566,11 @@ impl Core {
                 self.st.mycall = t.split_whitespace().nth(1).map(str::to_string);
                 self.setup_line(now, &t, raw, out);
             }
+            "CQFRAME" if self.held => {
+                out.push(Out::Event(Event::HeldNotSent { what: "CQ or beacon" }));
+                out.push(Out::ToApp(Port::Cmd, line("OK")));
+                out.push(Out::ToApp(Port::Cmd, line("CANCELPENDING")));
+            }
             "CQFRAME" => {
                 self.st.cq_out = true;
                 self.cq_at = Some(now);
@@ -1556,6 +1614,11 @@ impl Core {
     }
 
     fn handle_modem_line(&mut self, m: usize, now: Instant, raw: Vec<u8>, out: &mut Vec<Out>) {
+        // A modem that heard a call just before its LISTEN OFF: refused below, not VarAC's.
+        if self.held && text(&raw) == "PENDING" {
+            self.other_modem_line(m, now, raw, out);
+            return;
+        }
         if m != self.act() {
             // Phase 3, 3.3: a call on a listening modem while idle: it takes the session.
             let call = text(&raw) == "PENDING";
@@ -2054,6 +2117,81 @@ mod tests {
         assert!(to_app(&out).is_empty());
         let out = b.core.modem_cmd(0, b.at(1.0), b"PTT \x00ON\r");
         assert_eq!(to_app(&out), ["PTT ON"]);
+    }
+
+    /// Winlink Express has the only modem: VarAC gets an answer to everything, nothing goes out,
+    /// and its settings and LISTEN come back afterwards.
+    #[test]
+    fn held_station_with_one_modem() {
+        let mut b = Bench::new();
+        b.open_modem(0.0);
+        b.app(0.1, "MYCALL N0CALL");
+        b.app(0.2, "LISTEN ON");
+        assert!(b.core.can_hold(b.at(1.0)));
+        let t = b.at(1.0);
+        b.core.modem_cmd_closed(0, t);
+        assert!(to_modem(&b.core.hold(t, true)).is_empty(), "its link is closed");
+        assert_eq!(to_app(&b.app(2.0, "BW500")), ["OK"]);
+        assert_eq!(to_app(&b.app(2.1, "LISTEN ON")), ["OK"]);
+        assert_eq!(to_app(&b.app(3.0, "CONNECT N0CALL N1CALL")), ["OK"]);
+        assert_eq!(to_app(&b.tick(5.1)), ["DISCONNECTED"]);
+        let out = b.app(6.0, "CQFRAME N0CALL 500");
+        assert_eq!(to_app(&out), ["OK", "CANCELPENDING"]);
+        assert!(to_modem(&out).is_empty() && has(&out, |e| matches!(e, Event::HeldNotSent { .. })));
+        let t = b.at(10.0);
+        let mut out = b.core.modem_cmd_opened(0, t);
+        assert!(!to_modem(&out).contains(&"LISTEN ON".to_string()), "not while held");
+        out.extend(b.core.hold(t, false));
+        let sent = to_modem(&out);
+        assert!(sent.contains(&"MYCALL N0CALL".to_string()) && sent.contains(&"BW500".to_string()), "{sent:?}");
+        assert_eq!(sent.last().unwrap(), "LISTEN ON");
+        assert_eq!(b.core.next_deadline().filter(|&d| d <= t), None, "no timer left in the past");
+    }
+
+    #[test]
+    fn no_hold_while_varac_uses_the_station() {
+        let mut b = Bench::new();
+        b.open_modem(0.0);
+        b.connect();
+        assert!(!b.core.can_hold(b.at(10.0)));
+        let mut b = Bench::new();
+        b.open_modem(0.0);
+        b.app(1.0, "CQFRAME N0CALL 500");
+        assert!(!b.core.can_hold(b.at(1.1)));
+        let mut b = Bench::new();
+        b.mdm(1.0, &["PTT ON"]);
+        assert!(!b.core.can_hold(b.at(1.1)));
+    }
+
+    /// Two modems, both listening: the other one stops, refuses a late call, and listens again.
+    #[test]
+    fn held_station_with_two_modems() {
+        let spec = |n: &str| ModemSpec { name: n.into(), modem: Some(Modem::Other), fx: Fixups::default(), listen: true };
+        let mut c = Core::with_modems(Fixups::default(), vec![spec("VARA"), spec("ARDOP")], 0);
+        let t = Instant::now();
+        let s = |x: u64| t + Duration::from_secs(x);
+        c.app_cmd_reset(t);
+        c.modem_cmd_opened(0, t);
+        c.modem_cmd_opened(1, t);
+        c.app_cmd(t, b"MYCALL N0CALL\rLISTEN ON\r");
+        c.app_kiss_opened();
+        c.modem_cmd_closed(1, s(10));
+        assert_eq!(to_modem(&c.hold(s(10), true)), ["LISTEN OFF"]);
+        let late = c.modem_cmd(0, s(11), b"PENDING\r");
+        assert!(to_app(&late).is_empty(), "VarAC isn't told of a call it can't have");
+        assert_eq!(to_modem(&late)[..2], ["ABORT", "LISTEN OFF"]);
+        let out = c.app_cmd(s(12), b"CONNECT N0CALL N1CALL\r");
+        assert!(to_modem(&out).is_empty(), "not on VARA either");
+        // A broadcast waits, and no timer spins meanwhile.
+        let kiss = [&[0xC0, 0x00][..], b"hello", &[0xC0]].concat();
+        let out = c.app_kiss(s(13), &kiss);
+        assert!(!out.iter().any(|o| matches!(o, Out::ToModem(_, Port::Kiss, _))));
+        c.tick(s(20));
+        assert!(c.next_deadline().is_none_or(|d| d > s(20)));
+        c.modem_cmd_opened(1, s(30));
+        assert!(to_modem(&c.hold(s(30), false)).contains(&"LISTEN ON".to_string()));
+        let out = c.tick(s(34));
+        assert!(out.iter().any(|o| matches!(o, Out::ToModem(0, Port::Kiss, _))), "sent after the guard time");
     }
 
     #[test]

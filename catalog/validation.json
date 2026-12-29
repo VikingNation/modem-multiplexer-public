@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-29",
   "clients": [
     {"id": "varac", "name": "VarAC"},
     {"id": "safecomlink", "name": "SafecomLink"},
@@ -13,6 +13,7 @@
     {"modem": "vara-hf", "client": "varac", "status": "validated", "modem_version": "4.9.3", "client_version": "16.1.8", "mux_version": "0.1.0-beta4", "date": "2026-12-25", "notes": "On the air on the operator's main station 2026-12-12 (QSO and VMail), and on the bench 2026-12-25."},
     {"modem": "vara-hf", "client": "safecomlink", "status": "validated"},
     {"modem": "vara-hf", "client": "winlink-express", "status": "validated"},
+    {"modem": "vara-hf", "client": "qttermtcp", "status": "validated"},
     {"modem": "vara-fm", "client": "varac", "status": "validated"},
     {"modem": "vara-fm", "client": "safecomlink", "status": "validated"},
     {"modem": "vara-fm", "client": "winlink-express", "status": "validated"},
@@ -23,6 +24,8 @@
     {"modem": "aether", "client": "varac", "status": "validated", "modem_version": "0.3.0-beta.28", "client_version": "16.1.8", "mux_version": "0.1.0-beta4", "date": "2026-12-25", "notes": "Calls, broadcasts and path finder tested with beta.28; files, VMail and ping with beta.18 (2026-12-20). Seen with beta.18, not tried again since: after a lost link the answering station is told about 75 s late, and a call cancelled after it was answered leaves the other station connected for about 2 minutes. VarAC logs 'Failed to read VARA version' (harmless) unless Version answer on the configuration page is 'VARA compatible'."},
     {"modem": "aether", "client": "safecomlink", "status": "validated"},
     {"modem": "ardop-win", "client": "varac", "status": "validated", "modem_version": "1.9.5.621", "client_version": "16.1.8", "mux_version": "0.1.0-beta4", "date": "2026-12-26", "notes": "Bench: calls, files, VMail, CQs, beacons, broadcasts up to 150 characters and path finder. Only stations running this multiplexer (beta4 or later) with ARDOP see its CQs, beacons and broadcasts. The path finder report is always R+00. With VARA HF running beside ARDOP, VARA answers calls again 3 s after each of them. Not tested yet: weak signals."},
-    {"modem": "ardop-win", "client": "safecomlink", "status": "validated"}
+    {"modem": "ardop-win", "client": "winlink-express", "status": "validated", "modem_version": "1.9.5.622", "client_version": "1.8.6.13", "mux_version": "0.1.0-beta5", "date": "2026-12-28", "notes": "Needs version 0.1.0-beta5 or later, with the ARDOP modem's Winlink Express port set to 8200. On the air: two calls to another station in Burst Mode at 2400 Hz, both ended normally. Winlink Express and VarAC take turns: while the ARDOP session is open, VarAC can't call. Not tested yet: incoming calls, and VarAC connected at the same time."},
+    {"modem": "ardop-win", "client": "safecomlink", "status": "validated"},
+    {"modem": "ardop-win", "client": "qttermtcp", "status": "validated"}
   ]
 }

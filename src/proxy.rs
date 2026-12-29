@@ -15,9 +15,10 @@ use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
 use crate::ardop::{Ardop, ALIVE_SECS};
+use crate::ardop_host::{ArdopHost, HostOut};
 use crate::config::{ModemType, Station, VersionReply};
-use crate::core::{Core, Event, Modem, ModemSpec, Out, Port};
-use crate::hub::{self, Connections, Control, Counters, Hub, InstanceStatus, Level};
+use crate::core::{Core, Event, Modem, ModemSpec, Out, Port, State};
+use crate::hub::{self, Connections, Control, Counters, HostStatus, Hub, InstanceStatus, Level};
 use crate::saved::TxMemory;
 use crate::traffic::Traffic;
 
@@ -33,10 +34,26 @@ enum AppMsg {
     Close { reset: bool },
 }
 
+/// Whose connection it is: VarAC's, or Winlink Express's to the modem with this index.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Client {
+    VarAC,
+    Express(usize),
+}
+
+impl Client {
+    fn name(self) -> &'static str {
+        match self {
+            Client::VarAC => "VarAC",
+            Client::Express(_) => "Winlink Express",
+        }
+    }
+}
+
 enum Ev {
-    AppOpened { port: Port, gen: u64, writer: mpsc::UnboundedSender<AppMsg>, peer: String },
-    App { port: Port, gen: u64, bytes: Vec<u8>, at: Instant },
-    AppClosed { port: Port, gen: u64, why: String },
+    AppOpened { client: Client, port: Port, gen: u64, writer: mpsc::UnboundedSender<AppMsg>, peer: String },
+    App { client: Client, port: Port, gen: u64, bytes: Vec<u8>, at: Instant },
+    AppClosed { client: Client, port: Port, gen: u64, why: String },
     ModemOpened { m: usize, port: Port, gen: u64, writer: mpsc::UnboundedSender<Vec<u8>>, addr: String },
     Modem { m: usize, port: Port, gen: u64, bytes: Vec<u8>, at: Instant },
     ModemClosed { m: usize, port: Port, gen: u64, why: String },
@@ -90,6 +107,7 @@ pub async fn run_station(
         version: None,
         modem_last_rx: None,
         rig: None,
+        host: None,
     });
     let (ev_tx, ev_rx) = mpsc::channel::<Ev>(1024);
     let mut tasks = JoinSet::new();
@@ -102,7 +120,19 @@ pub async fn run_station(
             .await
             .with_context(|| format!("{name}: cannot listen on {addr} ({port}); is VARA or Mercury still using it?"))?;
         info!(inst = %name, "{port}: VarAC {addr}");
-        tasks.spawn(accept_loop(name.clone(), port, listener, ev_tx.clone()));
+        tasks.spawn(accept_loop(name.clone(), Client::VarAC, port, listener, ev_tx.clone()));
+    }
+    // Winlink Express's own ARDOP may still have its port: VarAC doesn't wait for that.
+    let mut host_ports = Vec::new();
+    for (m, (mc, _)) in st.modems.iter().enumerate() {
+        let Some(p) = mc.host_port.filter(|_| mc.kind == ModemType::Ardop) else {
+            host_ports.push(None);
+            continue;
+        };
+        host_ports.push(Some(format!("{}:{p}", st.listen_host)));
+        for (port, p) in [(Port::Cmd, p), (Port::Data, p + 1)] {
+            tasks.spawn(host_loop(name.clone(), m, port, format!("{}:{p}", st.listen_host), ev_tx.clone()));
+        }
     }
     for (m, (mc, _)) in st.modems.iter().enumerate() {
         let mut ports = vec![(Port::Cmd, mc.cmd_port), (Port::Data, mc.data_port())];
@@ -132,7 +162,7 @@ pub async fn run_station(
     }
     drop(ev_tx);
 
-    actor(name, core, ardop, reset, ev_rx, ctrl_rx, traffic, hub, tx_memory).await;
+    actor(name, core, ardop, host_ports, reset, ev_rx, ctrl_rx, traffic, hub, tx_memory).await;
     drop(tasks);
     Ok(())
 }
@@ -153,8 +183,26 @@ pub async fn bind(addr: &str, retry: bool) -> std::io::Result<TcpListener> {
     }
 }
 
-/// Accept VarAC connections on one port. Whether one is kept is the actor's decision.
-async fn accept_loop(name: String, port: Port, listener: TcpListener, ev_tx: mpsc::Sender<Ev>) {
+/// Listen for Winlink Express on one port, waiting for it if another program has it.
+async fn host_loop(name: String, m: usize, port: Port, addr: String, ev_tx: mpsc::Sender<Ev>) {
+    let mut warned = false;
+    let listener = loop {
+        match TcpListener::bind(&addr).await {
+            Ok(l) => break l,
+            Err(e) => {
+                if !std::mem::replace(&mut warned, true) {
+                    warn!(inst = %name, "{port}: cannot listen on {addr} for Winlink Express: {e}. Is its own ARDOP running there? Close its ARDOP session; retrying every {}s", MODEM_RETRY.as_secs());
+                }
+                tokio::time::sleep(MODEM_RETRY).await;
+            }
+        }
+    };
+    info!(inst = %name, "{port}: Winlink Express {addr}");
+    accept_loop(name, Client::Express(m), port, listener, ev_tx).await;
+}
+
+/// Accept VarAC's (or Winlink Express's) connections on one port. Whether one is kept is the actor's decision.
+async fn accept_loop(name: String, client: Client, port: Port, listener: TcpListener, ev_tx: mpsc::Sender<Ev>) {
     // The connections' tasks end with this one.
     let mut conns = JoinSet::new();
     loop {
@@ -170,30 +218,31 @@ async fn accept_loop(name: String, port: Port, listener: TcpListener, ev_tx: mps
         let _ = app.set_nodelay(true);
         let gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
         let (wtx, wrx) = mpsc::unbounded_channel();
-        if ev_tx.send(Ev::AppOpened { port, gen, writer: wtx, peer: peer.to_string() }).await.is_err() {
+        if ev_tx.send(Ev::AppOpened { client, port, gen, writer: wtx, peer: peer.to_string() }).await.is_err() {
             return;
         }
-        conns.spawn(app_conn(port, gen, app, wrx, ev_tx.clone()));
+        conns.spawn(app_conn(client, port, gen, app, wrx, ev_tx.clone()));
     }
 }
 
 /// One VarAC connection: bytes in to the actor, writes and close requests from it.
-async fn app_conn(port: Port, gen: u64, app: TcpStream, mut wrx: mpsc::UnboundedReceiver<AppMsg>, ev_tx: mpsc::Sender<Ev>) {
+async fn app_conn(client: Client, port: Port, gen: u64, app: TcpStream, mut wrx: mpsc::UnboundedReceiver<AppMsg>, ev_tx: mpsc::Sender<Ev>) {
     let (mut ar, mut aw) = app.into_split();
     let mut buf = vec![0u8; 16 * 1024];
     let mut reset = false;
+    let who = client.name();
     let why = loop {
         tokio::select! {
             r = ar.read(&mut buf) => match r {
-                Ok(0) => break "VarAC closed the connection".to_string(),
-                Err(e) => break format!("VarAC read error: {e}"),
+                Ok(0) => break format!("{who} closed the connection"),
+                Err(e) => break format!("{who} read error: {e}"),
                 Ok(n) => {
-                    let ev = Ev::App { port, gen, bytes: buf[..n].to_vec(), at: Instant::now() };
+                    let ev = Ev::App { client, port, gen, bytes: buf[..n].to_vec(), at: Instant::now() };
                     if ev_tx.send(ev).await.is_err() { break "shutting down".into(); }
                 }
             },
             w = wrx.recv() => match w {
-                Some(AppMsg::Data(b)) => if let Err(e) = aw.write_all(&b).await { break format!("VarAC write error: {e}"); },
+                Some(AppMsg::Data(b)) => if let Err(e) = aw.write_all(&b).await { break format!("{who} write error: {e}"); },
                 Some(AppMsg::Close { reset: r }) => { reset = r; break "closed by the multiplexer".into() }
                 None => break "shutting down".into(),
             },
@@ -207,7 +256,7 @@ async fn app_conn(port: Port, gen: u64, app: TcpStream, mut wrx: mpsc::Unbounded
         },
         _ => why,
     };
-    let _ = ev_tx.send(Ev::AppClosed { port, gen, why }).await;
+    let _ = ev_tx.send(Ev::AppClosed { client, port, gen, why }).await;
 }
 
 /// Keep one modem port connected: connect, shuttle bytes until it drops, then try again.
@@ -281,6 +330,7 @@ fn event_level(e: &Event) -> Level {
         | Event::BroadcastDropped { .. }
         | Event::SessionModemLost { .. }
         | Event::CallNotSent { .. }
+        | Event::HeldNotSent { .. }
         | Event::SecondModemKeyed { .. }
         | Event::PttStuck { .. }
         | Event::CallOnOtherModem { .. }
@@ -342,6 +392,55 @@ fn ardop_notes(hub: &Hub, name: &str, traffic: &Traffic, tag: Option<&str>, note
     }
 }
 
+/// Winlink Express's side of an ARDOP modem.
+struct Express {
+    listen: String,
+    host: ArdopHost,
+    conns: Conns<AppMsg>,
+}
+
+/// What an Express connection's state machine asks for: bytes both ways, closing Express's
+/// connections and, once ARDOP is quiet, giving the modem back to VarAC.
+#[allow(clippy::too_many_arguments)] // the station task's own state
+fn express_out(
+    hub: &Hub,
+    name: &str,
+    traffic: &Traffic,
+    tag: Option<&str>,
+    m: usize,
+    core: &mut Core,
+    ardop: &mut Ardop,
+    x: &mut Express,
+    modem: &Conns<Vec<u8>>,
+    o: HostOut,
+) -> Vec<Out> {
+    for n in &o.notes {
+        traffic.modem_note(tag, n);
+        note(hub, name, Level::Info, n.clone());
+    }
+    for (p, b) in o.to_host {
+        traffic.bytes(p, "mux>host", tag, &b);
+        if let Some((_, w)) = x.conns.get(&p) {
+            let _ = w.send(AppMsg::Data(b));
+        }
+    }
+    if o.close {
+        for (_, (_, w)) in x.conns.drain() {
+            let _ = w.send(AppMsg::Close { reset: false });
+        }
+    }
+    ardop_send(traffic, tag, modem, o.to_modem);
+    if !o.done {
+        return Vec::new();
+    }
+    note(hub, name, Level::Info, "ARDOP is VarAC's again after Winlink Express".into());
+    ardop_send(traffic, tag, modem, ardop.opened().to_modem);
+    let now = Instant::now();
+    let mut outs = core.modem_cmd_opened(m, now);
+    outs.extend(core.hold(now, false));
+    outs
+}
+
 fn is_current<T>(conns: &Conns<T>, port: Port, gen: u64) -> bool {
     conns.get(&port).is_some_and(|(g, _)| *g == gen)
 }
@@ -359,6 +458,7 @@ async fn actor(
     name: String,
     mut core: Core,
     mut ardop: Vec<Option<Ardop>>,
+    host_ports: Vec<Option<String>>,
     reset_on_modem_close: bool,
     mut ev_rx: mpsc::Receiver<Ev>,
     mut ctrl_rx: mpsc::UnboundedReceiver<Control>,
@@ -373,6 +473,10 @@ async fn actor(
     let label = |m: usize| if multi { format!("{} ", names[m]) } else { String::new() };
     let mut apps: Conns<AppMsg> = HashMap::new();
     let mut modems: Vec<Conns<Vec<u8>>> = vec![HashMap::new(); names.len()];
+    let mut express: Vec<Option<Express>> = host_ports
+        .into_iter()
+        .map(|p| p.map(|listen| Express { listen, host: ArdopHost::new(), conns: HashMap::new() }))
+        .collect();
     let any_modem = |modems: &Vec<Conns<Vec<u8>>>| modems.iter().any(|c| c.contains_key(&Port::Cmd));
     // ARDOP has no IAMALIVE of its own (src/ardop.rs).
     let has_ardop = ardop.iter().any(Option::is_some);
@@ -381,13 +485,68 @@ async fn actor(
     loop {
         let wake = core
             .next_deadline()
+            .into_iter()
+            .chain(express.iter().flatten().filter_map(|x| x.host.next_deadline()))
+            .min()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(3600));
         let outs = tokio::select! {
             ev = ev_rx.recv() => {
                 let Some(ev) = ev else { break };
                 match ev {
-                    Ev::AppOpened { port, gen, writer, peer } => {
+                    Ev::AppOpened { client: Client::Express(m), port, gen, writer, peer } => {
+                        let taken = express.iter().flatten().any(|x| x.host.has_modem());
+                        let (Some(x), Some(a)) = (express[m].as_mut(), ardop[m].as_mut()) else { continue };
+                        let now = Instant::now();
+                        let refused = match port {
+                            // Express opens this one second.
+                            Port::Data => (!x.host.connected()).then_some("it has no command connection"),
+                            _ if taken => Some("ARDOP is still busy with an earlier connection"),
+                            _ if !modems[m].contains_key(&Port::Cmd) || !modems[m].contains_key(&Port::Data) => Some("ARDOP is not running"),
+                            _ if !core.can_hold(now) || !a.is_idle() => Some("VarAC's call, session or broadcast is not over"),
+                            _ => None,
+                        };
+                        if let Some(why) = refused {
+                            let _ = writer.send(AppMsg::Close { reset: false });
+                            note(&hub, &name, Level::Warn, format!("{port}: Winlink Express connected from {peer} but {why}; closed"));
+                            continue;
+                        }
+                        if let Some((_, old)) = x.conns.insert(port, (gen, writer)) {
+                            let _ = old.send(AppMsg::Close { reset: false });
+                        }
+                        note(&hub, &name, Level::Info, format!("{port}: Winlink Express connected from {peer}"));
+                        traffic.modem_note(tag(m), &format!("Winlink Express {port} opened from {peer}"));
+                        if port != Port::Cmd {
+                            Vec::new()
+                        } else {
+                            let version = core.status(now).modems[m].version.clone();
+                            let o = x.host.take(now, a.state_asked(), version);
+                            // For VarAC's side the modem is gone until Express gives it back.
+                            a.closed(Port::Cmd);
+                            let mut outs = core.modem_cmd_closed(m, now);
+                            outs.extend(core.hold(now, true));
+                            outs.extend(express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o));
+                            outs
+                        }
+                    }
+                    Ev::App { client: Client::Express(m), port, gen, bytes, at } => {
+                        let (Some(x), Some(a)) = (express[m].as_mut(), ardop[m].as_mut()) else { continue };
+                        if !is_current(&x.conns, port, gen) { continue; }
+                        traffic.bytes(port, "host>mux", tag(m), &bytes);
+                        let o = x.host.from_host(port, &bytes, at);
+                        express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o)
+                    }
+                    Ev::AppClosed { client: Client::Express(m), port, gen, why } => {
+                        let (Some(x), Some(a)) = (express[m].as_mut(), ardop[m].as_mut()) else { continue };
+                        if !is_current(&x.conns, port, gen) { continue; }
+                        x.conns.remove(&port);
+                        note(&hub, &name, Level::Info, format!("{port}: {why}"));
+                        traffic.modem_note(tag(m), &format!("Winlink Express {port} closed: {why}"));
+                        // Without its data connection a session is no use either.
+                        let o = x.host.host_gone(Instant::now());
+                        express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o)
+                    }
+                    Ev::AppOpened { client: Client::VarAC, port, gen, writer, peer } => {
                         if !any_modem(&modems) {
                             // No modem, no VarAC connection.
                             let _ = writer.send(AppMsg::Close { reset: false });
@@ -415,7 +574,7 @@ async fn actor(
                         traffic.note(&format!("{port} opened from {peer}"));
                         outs
                     }
-                    Ev::App { port, gen, bytes, at } => {
+                    Ev::App { client: Client::VarAC, port, gen, bytes, at } => {
                         if !is_current(&apps, port, gen) { continue; }
                         traffic.bytes(port, "app>mux", None, &bytes);
                         match port {
@@ -424,7 +583,7 @@ async fn actor(
                             Port::Kiss => core.app_kiss(at, &bytes),
                         }
                     }
-                    Ev::AppClosed { port, gen, why } => {
+                    Ev::AppClosed { client: Client::VarAC, port, gen, why } => {
                         if !is_current(&apps, port, gen) { continue; }
                         apps.remove(&port);
                         note(&hub, &name, Level::Info, format!("{port}: VarAC closed ({why})"));
@@ -442,10 +601,16 @@ async fn actor(
                         modems[m].insert(port, (gen, writer));
                         note(&hub, &name, Level::Info, format!("{port}: connected to the {}modem at {addr}", label(m)));
                         traffic.modem_note(tag(m), &format!("modem {port} connected to {addr}"));
+                        // Never while Express has it: losing the modem ended that.
                         if port == Port::Cmd { core.modem_cmd_opened(m, Instant::now()) } else { Vec::new() }
                     }
                     Ev::Modem { m, port, gen, bytes, at } => {
                         if !is_current(&modems[m], port, gen) { continue; }
+                        if let (Some(x), Some(a)) = (express[m].as_mut().filter(|x| x.host.has_modem()), ardop[m].as_mut()) {
+                            traffic.bytes(port, "modem>host", tag(m), &bytes);
+                            let o = x.host.from_modem(port, &bytes, at);
+                            express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o)
+                        } else {
                         traffic.bytes(port, "modem>mux", tag(m), &bytes);
                         match ardop[m].as_mut() {
                             Some(a) => {
@@ -464,6 +629,7 @@ async fn actor(
                                 Port::Kiss => core.modem_kiss(m, at, &bytes),
                             },
                         }
+                        }
                     }
                     Ev::ProgramVersion { m, version } => {
                         core.set_program_version(m, version);
@@ -476,6 +642,20 @@ async fn actor(
                             a.closed(port);
                         }
                         traffic.modem_note(tag(m), &format!("modem {port} closed: {why}"));
+                        let mut released = Vec::new();
+                        if let (Some(x), Some(a)) = (express[m].as_mut().filter(|x| x.host.has_modem()), ardop[m].as_mut()) {
+                            if port == Port::Cmd {
+                                for (_, (_, w)) in x.conns.drain() {
+                                    let _ = w.send(AppMsg::Close { reset: false });
+                                }
+                                x.host.modem_lost();
+                                released = core.hold(Instant::now(), false);
+                            } else {
+                                // ARDOP still takes commands: hand it back as usual.
+                                let o = x.host.host_gone(Instant::now());
+                                released = express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o);
+                            }
+                        }
                         let mut outs = if port == Port::Cmd { core.modem_cmd_closed(m, Instant::now()) } else { Vec::new() };
                         // F15: with one modem, VarAC's connection on this port goes too (reset, so
                         // VarAC notices and reconnects once the modem is back). With several,
@@ -500,6 +680,7 @@ async fn actor(
                         }
                         let also = if closed_app { "; VarAC's connection closed" } else { "" };
                         note(&hub, &name, Level::Warn, format!("{port}: {}modem connection lost ({why}){also}; reconnecting", label(m)));
+                        outs.extend(released);
                         outs
                     }
                 }
@@ -507,7 +688,14 @@ async fn actor(
             Some(c) = ctrl_rx.recv() => match c {
                 Control::ForceDisconnect { by } => {
                     traffic.note(&format!("{by}: force disconnect"));
-                    core.force_disconnect(Instant::now())
+                    let mut outs = core.force_disconnect(Instant::now());
+                    for (m, x) in express.iter_mut().enumerate() {
+                        if let (Some(x), Some(a)) = (x, ardop[m].as_mut()) {
+                            let o = x.host.force_disconnect();
+                            outs.extend(express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o));
+                        }
+                    }
+                    outs
                 }
                 Control::SetTxModem { modem, by } => {
                     traffic.note(&format!("{by}: TX modem {modem}"));
@@ -523,6 +711,13 @@ async fn actor(
             _ = alive.tick(), if has_ardop => {
                 let mut outs = Vec::new();
                 for (m, a) in ardop.iter_mut().enumerate() {
+                    if express[m].as_ref().is_some_and(|x| x.host.has_modem()) {
+                        // Express has it: VarAC still needs its IAMALIVE, if this is its modem.
+                        if core.is_tx(m) {
+                            outs.push(Out::ToApp(Port::Cmd, b"IAMALIVE\r".to_vec()));
+                        }
+                        continue;
+                    }
                     let Some(a) = a.as_mut().filter(|_| modems[m].contains_key(&Port::Cmd)) else { continue };
                     let t = a.ask_alive();
                     ardop_notes(&hub, &name, &traffic, tag(m), &t.notes);
@@ -533,7 +728,17 @@ async fn actor(
                 }
                 outs
             }
-            _ = tokio::time::sleep_until(wake) => core.tick(Instant::now()),
+            _ = tokio::time::sleep_until(wake) => {
+                let now = Instant::now();
+                let mut outs = core.tick(now);
+                for (m, x) in express.iter_mut().enumerate() {
+                    if let (Some(x), Some(a)) = (x, ardop[m].as_mut()) {
+                        let o = x.host.tick(now);
+                        outs.extend(express_out(&hub, &name, &traffic, tag(m), m, &mut core, a, x, &modems[m], o));
+                    }
+                }
+                outs
+            }
         };
         let mut changed_state = false;
         let mut counted: Vec<Event> = Vec::new();
@@ -551,6 +756,10 @@ async fn actor(
                         }
                         None => debug!(inst = %name, "{port}: no VarAC connection; {} bytes not delivered", b.len()),
                     }
+                }
+                // Core takes the modem for closed, and answers VarAC itself.
+                Out::ToModem(m, port, b) if express[m].as_ref().is_some_and(|x| x.host.has_modem()) => {
+                    traffic.bytes(port, "mux>modem (Winlink Express has it, not sent)", tag(m), &b);
                 }
                 Out::ToModem(m, port, b) => {
                     let wire = match ardop[m].as_mut() {
@@ -601,14 +810,32 @@ async fn actor(
         }
 
         let mut status = core.status(Instant::now());
+        let host = express.iter().enumerate().find_map(|(m, x)| x.as_ref().map(|x| (m, x))).map(|(m, x)| HostStatus {
+            modem: names[m].clone(),
+            listen: x.listen.clone(),
+            connected: x.host.connected(),
+            returning: x.host.has_modem() && !x.host.connected(),
+        });
+        let mut held = false;
+        for (m, x) in express.iter().enumerate() {
+            if let Some(x) = x.as_ref().filter(|x| x.host.has_modem()) {
+                x.host.show(&mut status, m, Instant::now());
+                held = true;
+            }
+        }
         let unix = hub::unix_now();
         for m in &mut status.modems {
             m.last_rx = m.rx_ago.map(|a| unix - a);
         }
         hub.update(&name, |s| {
             s.modem_last_rx = status.modem_rx_ago.map(|a| hub::unix_now() - a);
-            s.core = status;
-            if changed_state {
+            let was = std::mem::replace(&mut s.core, status).state;
+            let new = was != s.core.state;
+            if held && new && s.core.state == State::Connected {
+                s.counters.sessions += 1;
+            }
+            s.host = host;
+            if new || (changed_state && !held) {
                 s.state_since = hub::unix_now();
             }
             for e in &counted {

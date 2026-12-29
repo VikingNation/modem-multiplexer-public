@@ -1,6 +1,6 @@
 MODEM MULTIPLEXER — THIRD-PARTY NOTICES
 
-modem-mux 0.1.0-beta4 and its companion app, mux-companion, are built with the open-source
+modem-mux 0.1.0-beta5 and its companion app, mux-companion, are built with the open-source
 libraries listed below; those marked * are only in mux-companion. Each is the
 work of its own authors and is used under its own licence, shown here with its
 copyright notices as its authors distribute them. Where a library offers a choice

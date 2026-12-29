@@ -4,6 +4,7 @@
 
 mod ardop;
 mod ardop_fec;
+mod ardop_host;
 mod ardop_speed;
 mod bandplan;
 mod bitrate;
@@ -42,6 +43,19 @@ use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
 use crate::traffic::Traffic;
+
+/// Whether the log lines get colours: only on a console that shows them, and not with NO_COLOR.
+/// Windows 10's older console prints the colour codes as text until a program turns them on.
+fn colours() -> bool {
+    use std::io::IsTerminal;
+    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) || !std::io::stdout().is_terminal() {
+        return false;
+    }
+    #[cfg(windows)]
+    return nu_ansi_term::enable_ansi_support().is_ok();
+    #[cfg(not(windows))]
+    true
+}
 
 #[derive(Parser)]
 #[command(version, about = "VarAC <-> Mercury HF modem multiplexer")]
@@ -95,7 +109,7 @@ async fn main() -> Result<()> {
 
     // The log level is set once; a restart from the configuration page keeps it.
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.log.level));
-    tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
+    tracing_subscriber::fmt().with_ansi(colours()).with_env_filter(filter).with_target(false).init();
 
     // The configuration page's Restart button: the web UI checks the file loads, then asks
     // for a restart here. Everything is started again from the file in this process (same
@@ -183,6 +197,9 @@ async fn run(
                 "{}:   modem {}{tx} {:?}: {}:{}, data {}{kiss}",
                 st.name, m.name, m.kind, m.host, m.cmd_port, m.data_port()
             );
+            if let Some(p) = m.host_port {
+                info!("{}:   Winlink Express to {}: {}:{p}, data {}", st.name, m.name, st.listen_host, p + 1);
+            }
         }
     }
     if args.check {

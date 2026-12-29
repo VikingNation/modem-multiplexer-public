@@ -564,6 +564,7 @@ mod tests {
                 version: None,
                 modem_last_rx: None,
                 rig: None,
+                host: None,
             });
         }
         hub
