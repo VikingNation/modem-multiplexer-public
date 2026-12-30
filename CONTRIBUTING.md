@@ -6,8 +6,8 @@ to have the first official release in January 2027. Here is what to expect from 
 ## Bug reports: yes, please
 
 Testing on real stations is the most useful thing you can do. Open an issue with the **Bug report**
-form: it asks for the versions, the time it happened and the traffic log, which is what's needed
-to find the cause. Section 11 of the [user guide](docs/06-user-guide.md) says more.
+form: it's short, and only asks you to say what happened and which version of the mux you have.
+Attach the traffic log if you can; it's often what finds the cause. Section 11 of the [user guide](docs/06-user-guide.md) says more.
 
 Before you attach logs, look through them: they record the callsigns you worked and the text of
 your messages. Please sanitize logs before attaching them to an issue. If that isn't possible,

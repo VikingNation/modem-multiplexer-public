@@ -646,17 +646,14 @@ The Modem Multiplexer is beta software. These are known, and either can't be fix
 
 Please report problems on GitHub: https://github.com/VikingNation/modem-multiplexer-public/issues
 
-Include:
+The form needs only two things:
 
-1. **What happened, and what you expected.** For example: "N1CALL called me on Data2G; VarAC showed the link but no text came through."
-2. **When:** the date and time, local or UTC (say which), so the log lines can be found.
-3. **Versions:**
-   - the mux's version and commit, shown at the bottom of every page (for example "Version 0.1.0-beta4 · commit 3f82862");
-   - VarAC's version;
-   - each modem's version, shown on the status page.
-4. **The traffic log** for that time: `logs\<callsign>-<time>.jsonl`, next to the configuration file (section 8). The file name gives the start time, so pick the one that was running then.
-5. **The console output**: the text in the mux's window. Select it, copy it, and paste it into a text file.
-6. **Your configuration file** (`mux.toml` or the name you gave), if the problem is about ports or setup.
+1. **What happened**, and roughly when. For example: "Around 14:44 local, N1CALL called me on Data2G; VarAC showed the link but no text came through."
+2. **The mux's version**, shown at the bottom of every page (for example "Version 0.1.0-beta4 · commit 3f82862").
+
+If you can, also pick the modem you were using and attach **the traffic log** for that time: `logs\<callsign>-<time>.jsonl`, next to the configuration file (section 8). The file name gives the start time, so pick the one that was running then. Screenshots help too.
+
+I may ask for more if the problem needs it, such as VarAC's version, the text in the mux's window or your configuration file.
 
 **Before you send logs, look through them.** The traffic log records everything VarAC and the modems exchanged: the callsigns you worked, the text of your messages, and the names of paired phones that changed something. Remove anything you don't want to share.
 
